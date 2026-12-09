@@ -1013,6 +1013,11 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
     it('Phase A: blocks unauthenticated, missing-profile (first-time OAuth), and unconfirmed users while allowing eligible users and public browsing', async () => {
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
         const db = ctx.firestore();
+        await seedUserDoc(db, 'employer_uid', {
+          displayName: 'Atlas Employer',
+          isAdultConfirmed: true,
+          accountStatus: 'active',
+        });
         await seedUserDoc(db, 'unconfirmed_uid', {
           displayName: 'Unconfirmed User',
           isAdultConfirmed: false,
@@ -1023,7 +1028,7 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
           accountStatus: 'active',
         });
         await db.collection('jobs').doc('public_job').set({
-          employerId: 'eligible_uid',
+          employerId: 'employer_uid',
           companyName: 'Atlas Tech',
           title: 'Public Active Job',
           description: 'Publicly visible engineering role in Algiers for testing.',
@@ -1094,7 +1099,7 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
         missingProfileDb.collection('applications').doc('public_job_oauth_new_uid').set({
           jobId: 'public_job',
           jobTitle: 'Public Active Job',
-          employerId: 'eligible_uid',
+          employerId: 'employer_uid',
           applicantId: 'oauth_new_uid',
           applicantName: 'New OAuth',
           coverLetter: 'Attempted application before confirming adult eligibility.',
@@ -1174,7 +1179,7 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
         eligibleDb.collection('applications').doc('public_job_eligible_uid').set({
           jobId: 'public_job',
           jobTitle: 'Public Active Job',
-          employerId: 'eligible_uid',
+          employerId: 'employer_uid',
           applicantId: 'eligible_uid',
           applicantName: 'Eligible Adult User',
           coverLetter: 'Confirmed adult candidate applying to an open active role.',
