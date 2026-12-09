@@ -1,0 +1,83 @@
+name: Firebase Emulator Security Tests
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator-security-tests:
+    name: Auth, Firestore & Storage Emulator Rules Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      GCLOUD_PROJECT: demo-forsati-dz-rules
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js 24.12.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.12.0"
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies using bun.lock
+        run: bun install --frozen-lockfile
+
+      - name: Install Firebase CLI 15.37.0 in CI runner
+        run: npm install --no-save -g firebase-tools@15.37.0
+
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-15.37.0
+
+      - name: Verify runtime versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          node -v
+          npm -v
+          bun --version
+          firebase --version
+
+      - name: Run TypeScript check, rules lint, named-DB equivalence, and 15 unit/HTTP tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run lint
+          ./node_modules/.bin/eslint firestore.rules
+          bun run test:named-db
+          bun run test
+
+      - name: Run all 19 Auth, Firestore & Storage Emulator rules tests (isolated demo project)
+        shell: bash
+        run: >
+          firebase --project demo-forsati-dz-rules emulators:exec
+          --only auth,firestore,storage
+          "./node_modules/.bin/vitest run tests/firebase.rules.emulator.test.ts"

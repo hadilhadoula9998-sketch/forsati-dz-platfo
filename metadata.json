@@ -1,0 +1,6 @@
+{
+  "name": "FORSATI DZ — فرصتي DZ",
+  "description": "Algerian employment, freelance, and local services marketplace connecting job seekers, employers, craftspeople, and customers across all 58 wilayas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

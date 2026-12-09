@@ -1,0 +1,240 @@
+import React, { useEffect, useState } from 'react';
+import { RefreshCw, Sparkles } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { ALGERIA_WILAYAS, getWilayaLabel } from '../data/algeria';
+import { TRANSLATIONS } from '../data/i18n';
+import type { MatchExplanation } from '../lib/matching';
+
+export const MatchingView: React.FC = () => {
+  const { lang, profile, publicUser, jobs, services, setActiveTab } = useApp();
+  const t = TRANSLATIONS[lang];
+
+  const [skillsInput, setSkillsInput] = useState(
+    profile?.skills.join(', ') || 'React, TypeScript, الكهرباء, إدارة المشاريع'
+  );
+  const [wilayaCode, setWilayaCode] = useState(publicUser?.wilayaCode || '16');
+  const [expYears, setExpYears] = useState(profile?.experienceYears || 2);
+  const [quals, setQuals] = useState(profile?.qualifications || '');
+  const [availability, setAvailability] = useState(profile?.availability || 'immediate');
+  const [matches, setMatches] = useState<MatchExplanation[]>([]);
+  const [modeUsed, setModeUsed] = useState<'deterministic' | 'ai_enhanced'>('deterministic');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      if (profile.skills.length > 0) setSkillsInput(profile.skills.join(', '));
+      setExpYears(profile.experienceYears);
+      setQuals(profile.qualifications || '');
+      setAvailability(profile.availability);
+    }
+    if (publicUser?.wilayaCode) {
+      setWilayaCode(publicUser.wilayaCode);
+    }
+  }, [profile, publicUser]);
+
+  const runMatching = async () => {
+    setLoading(true);
+    try {
+      const opportunities = [
+        ...jobs.map((j) => ({
+          id: j.id,
+          kind: 'job' as const,
+          title: j.title,
+          category: j.professionCategory,
+          employmentType: j.employmentType,
+          requiredSkills: j.requiredSkills,
+          qualifications: j.qualifications || '',
+          wilayaCode: j.wilayaCode,
+          description: j.description,
+        })),
+        ...services.map((s) => ({
+          id: s.id,
+          kind: 'service' as const,
+          title: s.title,
+          category: s.category,
+          requiredSkills: [s.category, s.title],
+          wilayaCode: s.wilayaCode,
+          description: s.description,
+        })),
+      ];
+
+      const res = await fetch('/api/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: {
+            skills: skillsInput.split(',').map((s) => s.trim()).filter(Boolean),
+            qualifications: quals,
+            experienceYears: Number(expYears) || 0,
+            wilayaCode,
+            preferredWilayas: profile?.preferredWilayas || [wilayaCode],
+            preferredTypes: profile?.preferredTypes || ['permanent'],
+            availability,
+          },
+          opportunities,
+          useAI: true,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          mode: 'deterministic' | 'ai_enhanced';
+          matches: MatchExplanation[];
+        };
+        setModeUsed(data.mode);
+        setMatches(data.matches);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (jobs.length > 0 || services.length > 0) {
+      runMatching();
+    }
+  }, [jobs.length, services.length]);
+
+  const allItemsMap = new Map<string, { title: string; kind: 'job' | 'service'; wilayaCode: string }>();
+  jobs.forEach((j) => allItemsMap.set(j.id, { title: j.title, kind: 'job', wilayaCode: j.wilayaCode }));
+  services.forEach((s) => allItemsMap.set(s.id, { title: s.title, kind: 'service', wilayaCode: s.wilayaCode }));
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 pb-24 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">{t.nav.matching}</h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            {lang === 'ar'
+              ? 'تحليل شفاف للتوافق مع الفرص المنشورة فعلياً بناءً على مهاراتك والولاية والخبرة.'
+              : 'Analyse transparente de compatibilité basée sur vos compétences, votre wilaya et votre expérience.'}
+          </p>
+        </div>
+        <div className="text-xs text-slate-500">
+          {modeUsed === 'ai_enhanced'
+            ? (lang === 'ar' ? 'الوضع: تحليل ذكي مدعوم بالخادم' : 'Mode : analyse enrichie serveur')
+            : (lang === 'ar' ? 'الوضع: مطابقة حسابية دقيقة' : 'Mode : correspondance déterministe')}
+        </div>
+      </div>
+
+      {/* Criteria Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+        <div className="md:col-span-4">
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            {lang === 'ar' ? 'مهاراتك (مفصولة بفاصلة)' : 'Vos compétences (séparées par virgule)'}
+          </label>
+          <input
+            type="text"
+            value={skillsInput}
+            onChange={(e) => setSkillsInput(e.target.value)}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200"
+          />
+        </div>
+        <div className="md:col-span-3">
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            {lang === 'ar' ? 'الولاية' : 'Wilaya'}
+          </label>
+          <select
+            value={wilayaCode}
+            onChange={(e) => setWilayaCode(e.target.value)}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white"
+          >
+            {ALGERIA_WILAYAS.map((w) => (
+              <option key={w.code} value={w.code}>
+                {w.code} — {lang === 'ar' ? w.nameAr : w.nameFr}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="md:col-span-2">
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            {lang === 'ar' ? 'سنوات الخبرة' : 'Expérience (ans)'}
+          </label>
+          <input
+            type="number"
+            min={0}
+            max={60}
+            value={expYears}
+            onChange={(e) => setExpYears(Number(e.target.value))}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 font-mono-tabular"
+          />
+        </div>
+        <div className="md:col-span-3 flex gap-2">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={runMatching}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {lang === 'ar' ? 'تحديث التوافق' : 'Recalculer'}
+          </button>
+        </div>
+      </div>
+
+      {/* Results */}
+      {jobs.length === 0 && services.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+          <Sparkles className="w-6 h-6 text-teal-600 mx-auto" />
+          <p className="text-sm text-slate-600">
+            {lang === 'ar'
+              ? 'لا توجد عروض منشورة حالياً لحساب التوافق. انشر أو حمّل نماذج تجريبية من الصفحة الرئيسية.'
+              : 'Aucune opportunité publiée pour calculer la compatibilité.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {matches.map((m) => {
+            const meta = allItemsMap.get(m.opportunityId);
+            if (!meta) return null;
+            return (
+              <div
+                key={m.opportunityId}
+                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 flex flex-col justify-between"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs text-slate-500">
+                        {meta.kind === 'job' ? t.nav.jobs : t.nav.services} · {getWilayaLabel(meta.wilayaCode, lang)}
+                      </p>
+                      <h3 className="text-base font-bold text-slate-900 mt-0.5">{meta.title}</h3>
+                    </div>
+                    <div className="text-end shrink-0">
+                      <div className="text-2xl font-bold text-teal-700 font-mono-tabular">
+                        {m.score}%
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {lang === 'ar' ? 'نسبة التوافق' : 'Compatibilité'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-1 text-xs text-slate-700 list-disc list-inside">
+                    {(lang === 'ar' ? m.reasonsAr : m.reasonsFr).map((reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <span className="text-slate-500">
+                    {m.matchedSkills.length > 0
+                      ? `${lang === 'ar' ? 'المتطابقة:' : 'Acquises :'} ${m.matchedSkills.join(' · ')}`
+                      : (lang === 'ar' ? 'لا يوجد تطابق مهارات مباشر' : 'Aucune compétence directe')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(meta.kind === 'job' ? 'jobs' : 'services')}
+                    className="font-semibold text-teal-700 hover:underline shrink-0"
+                  >
+                    {lang === 'ar' ? 'عرض التفاصيل' : 'Voir l\'offre'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

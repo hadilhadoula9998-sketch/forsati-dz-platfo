@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "gen-lang-client-0135957083"
+  },
+  "targets": {
+    "gen-lang-client-0135957083": {
+      "storage": {
+        "cv-storage": [
+          "gen-lang-client-0135957083.firebasestorage.app"
+        ]
+      }
+    }
+  }
+}

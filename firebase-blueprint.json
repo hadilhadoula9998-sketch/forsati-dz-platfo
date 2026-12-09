@@ -1,0 +1,357 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized platform administrator registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Publicly accessible user identity and non-admin capabilities without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "capabilities": { "type": "array" },
+        "wilayaCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "commune": { "type": "string", "maxLength": 80 },
+        "headline": { "type": "string", "maxLength": 140 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "visibility": { "type": "string", "enum": ["public", "members", "private"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "isAdultConfirmed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "capabilities", "wilayaCode", "visibility", "accountStatus", "isAdultConfirmed", "createdAt", "updatedAt"]
+    },
+    "PrivateUserInfo": {
+      "title": "PrivateUserInfo",
+      "description": "Isolated PII document for user contact details and CV metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 200 },
+        "cvFileName": { "type": "string", "maxLength": 160 },
+        "cvStoragePath": { "type": "string", "maxLength": 300 },
+        "cvSha256": { "type": "string", "maxLength": 64 },
+        "cvUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "ProfessionalProfile": {
+      "title": "ProfessionalProfile",
+      "description": "Extended professional qualifications, experience, skills, certificates, and availability.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "skills": { "type": "array" },
+        "qualifications": { "type": "string", "maxLength": 600 },
+        "experienceYears": { "type": "number" },
+        "experiences": { "type": "array" },
+        "education": { "type": "array" },
+        "certificates": { "type": "array" },
+        "portfolioItems": { "type": "array" },
+        "preferredTypes": { "type": "array" },
+        "preferredWilayas": { "type": "array" },
+        "availability": { "type": "string", "enum": ["immediate", "two_weeks", "one_month", "freelance_open", "unavailable"] },
+        "visibility": { "type": "string", "enum": ["public", "members", "private"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "skills", "experienceYears", "availability", "visibility", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Employer organization entity.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "wilayaCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "commune": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "website": { "type": "string", "maxLength": 200 },
+        "size": { "type": "string", "enum": ["1-10", "11-50", "51-200", "200+"] },
+        "moderationStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "sector", "wilayaCode", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "Employment opportunity listing in Algeria.",
+      "type": "object",
+      "properties": {
+        "employerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 20, "maxLength": 4000 },
+        "professionCategory": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "employmentType": { "type": "string", "enum": ["permanent", "temporary", "part_time", "internship"] },
+        "requiredSkills": { "type": "array" },
+        "qualifications": { "type": "string", "maxLength": 600 },
+        "wilayaCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "commune": { "type": "string", "maxLength": 80 },
+        "salaryMinDzd": { "type": "number" },
+        "salaryMaxDzd": { "type": "number" },
+        "salaryNegotiable": { "type": "boolean" },
+        "deadline": { "type": "string", "maxLength": 30 },
+        "featuredTier": { "type": "string", "enum": ["standard", "featured"] },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "moderationStatus": { "type": "string", "enum": ["active", "flagged", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employerId", "companyName", "title", "description", "professionCategory", "employmentType", "requiredSkills", "wilayaCode", "status", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Candidate application to a specific job listing, keyed by jobId_applicantId.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "employerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "coverLetter": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "cvSummary": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["submitted", "reviewing", "shortlisted", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "jobTitle", "employerId", "applicantId", "applicantName", "coverLetter", "status", "createdAt", "updatedAt"]
+    },
+    "Service": {
+      "title": "Service",
+      "description": "Freelance or local craftsperson service offering.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 20, "maxLength": 3000 },
+        "category": { "type": "string", "enum": ["electrical", "plumbing", "carpentry", "construction", "cleaning", "transportation", "photography", "graphic_design", "video_editing", "programming", "marketing", "education", "maintenance", "other"] },
+        "pricingModel": { "type": "string", "enum": ["fixed", "hourly", "quote"] },
+        "priceDzd": { "type": "number" },
+        "wilayaCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "commune": { "type": "string", "maxLength": 80 },
+        "availability": { "type": "string", "maxLength": 160 },
+        "portfolioCaptions": { "type": "array" },
+        "promotedTier": { "type": "string", "enum": ["standard", "promoted"] },
+        "moderationStatus": { "type": "string", "enum": ["active", "flagged", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "providerName", "title", "description", "category", "pricingModel", "wilayaCode", "availability", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Customer request or inquiry for a listed service.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "wilayaCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "commune": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "preferredDate": { "type": "string", "maxLength": 30 },
+        "budgetDzd": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "in_progress", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceId", "serviceTitle", "providerId", "customerId", "customerName", "wilayaCode", "details", "status", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified rating and review linked to a completed service request.",
+      "type": "object",
+      "properties": {
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceRequestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "moderationStatus": { "type": "string", "enum": ["visible", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["serviceId", "serviceRequestId", "providerId", "authorId", "authorName", "rating", "comment", "moderationStatus", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 2-party messaging thread.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "contextType": { "type": "string", "enum": ["job", "service", "direct"] },
+        "contextId": { "type": "string", "maxLength": 128 },
+        "contextTitle": { "type": "string", "maxLength": 160 },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "unreadBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantNames", "contextType", "lastMessage", "unreadBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message inside a conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "body", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification targeted to a specific recipient user.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["application", "service_request", "message", "moderation", "system"] },
+        "titleAr": { "type": "string", "maxLength": 160 },
+        "titleFr": { "type": "string", "maxLength": 160 },
+        "bodyAr": { "type": "string", "maxLength": 400 },
+        "bodyFr": { "type": "string", "maxLength": 400 },
+        "linkTab": { "type": "string", "maxLength": 40 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "senderId", "type", "titleAr", "titleFr", "bodyAr", "bodyFr", "read", "createdAt"]
+    },
+    "Favorite": {
+      "title": "Favorite",
+      "description": "User saved job or service bookmark.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["job", "service"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetTitle": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetType", "targetId", "targetTitle", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "User safety or anti-fraud report.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["job", "service", "user", "review"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["fraud", "spam_duplicate", "abusive", "misleading", "illegal_content", "other"] },
+        "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail record.",
+      "type": "object",
+      "properties": {
+        "adminId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminId", "adminEmail", "action", "targetType", "targetId", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator role registry."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PublicUser" },
+      "description": "Public user identity and capabilities."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateUserInfo" },
+      "description": "Isolated PII subcollection (owner and admin only)."
+    },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/ProfessionalProfile" },
+      "description": "Professional resume, skills, and availability."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Registered employer companies."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "Employment opportunities across 58 wilayas."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Job applications keyed by jobId_applicantId."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Freelance and local craftsperson services."
+    },
+    "/serviceRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ServiceRequest" },
+      "description": "Customer service bookings and inquiries."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified reviews backed by completed service requests."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private two-party messaging conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages inside an authorized conversation."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Recipient-scoped notifications."
+    },
+    "/favorites/{favoriteId}": {
+      "schema": { "$ref": "#/entities/Favorite" },
+      "description": "User saved jobs and services."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Trust and safety abuse/fraud reports."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    }
+  }
+}

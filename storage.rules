@@ -1,0 +1,96 @@
+rules_version = '2';
+
+// FORSATI DZ — Firebase Cloud Storage Security Rules
+// Strictly isolates CV uploads under cvs/{userId}/{fileName} and denies all other paths.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default deny for all Storage paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserId(userId) {
+      return userId is string &&
+        userId.size() >= 1 &&
+        userId.size() <= 128 &&
+        userId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCvFileName(fileName) {
+      return fileName is string &&
+        fileName.size() >= 5 &&
+        fileName.size() <= 140 &&
+        !fileName.matches('.*\\.\\..*') &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.(pdf|doc|docx|PDF|DOC|DOCX)$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Narrowly scoped trusted server-side admin read authorization:
+    // - Verified bootstrapped admin email (matches firestore.rules isBootstrappedAdmin())
+    // - Server-signed Firebase Auth custom claim (admin == true), never client-editable metadata
+    // Note: Firebase Storage Rules' firestore.exists() only supports the (default) Firestore database
+    // and cannot query named database ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7.
+    function isTrustedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'hadilhadoula9998@gmail.com' ||
+        request.auth.token.admin == true
+      );
+    }
+
+    function isPdfUpload(fileName) {
+      return request.resource.contentType == 'application/pdf' &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.(pdf|PDF)$');
+    }
+
+    function isDocUpload(fileName) {
+      return request.resource.contentType == 'application/msword' &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.(doc|DOC)$');
+    }
+
+    function isDocxUpload(fileName) {
+      return request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
+        fileName.matches('^[a-zA-Z0-9._\\-]+\\.(docx|DOCX)$');
+    }
+
+    function isAllowedCvContent(fileName) {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        (isPdfUpload(fileName) || isDocUpload(fileName) || isDocxUpload(fileName));
+    }
+
+    // CV documents: single-level file under cvs/{userId}/{fileName}
+    match /cvs/{userId}/{fileName} {
+      // Verified owner and narrowly scoped trusted admin single-object retrieval only
+      allow get: if isValidUserId(userId) &&
+        isValidCvFileName(fileName) &&
+        (isOwner(userId) || isTrustedAdmin());
+
+      // Explicitly block directory/bucket listing under cvs/
+      allow list: if false;
+
+      // Verified owner upload with strict 5 MB limit, non-empty check, and MIME + extension match
+      allow create, update: if isValidUserId(userId) &&
+        isValidCvFileName(fileName) &&
+        isOwner(userId) &&
+        isAllowedCvContent(fileName);
+
+      // Verified owner can remove their own CV
+      allow delete: if isValidUserId(userId) &&
+        isValidCvFileName(fileName) &&
+        isOwner(userId);
+    }
+  }
+}

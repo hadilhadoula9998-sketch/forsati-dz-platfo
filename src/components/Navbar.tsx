@@ -1,0 +1,290 @@
+import React, { useState } from 'react';
+import {
+  Bell,
+  Briefcase,
+  Check,
+  Code2,
+  Home,
+  LogOut,
+  MessageSquare,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  User,
+  Wrench,
+} from 'lucide-react';
+import { useApp, type ActiveTab } from '../context/AppContext';
+import { TRANSLATIONS } from '../data/i18n';
+import { auth, signOut } from '../lib/firebase';
+import { markNotificationRead } from '../lib/marketplaceService';
+import { BrandLogo } from './BrandLogo';
+import { PWAInstallButton } from './PWAControls';
+
+export const Navbar: React.FC = () => {
+  const {
+    lang,
+    setLang,
+    activeTab,
+    setActiveTab,
+    user,
+    isAdmin,
+    publicUser,
+    notifications,
+  } = useApp();
+  const t = TRANSLATIONS[lang];
+  const [showNotifs, setShowNotifs] = useState(false);
+
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+
+  const primaryLinks: { id: ActiveTab; label: string }[] = [
+    { id: 'home', label: t.nav.home },
+    { id: 'jobs', label: t.nav.jobs },
+    { id: 'services', label: t.nav.services },
+    { id: 'matching', label: t.nav.matching },
+    { id: 'messages', label: t.nav.messages },
+  ];
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    setActiveTab('home');
+  };
+
+  return (
+    <>
+      {/* 3-Zone Top Bar Contract */}
+      <header className="sticky top-0 z-40 bg-white border-b border-slate-200 safe-top">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 rounded-md"
+          >
+            <BrandLogo className="w-8 h-8 shrink-0" />
+            <span>{t.brand}</span>
+          </button>
+
+          {/* Zone 2: 5 Clean Single-Line Nav Links */}
+          <nav className="hidden lg:flex items-center gap-6" aria-label="Main navigation">
+            {primaryLinks.map((link) => {
+              const active = activeTab === link.id;
+              return (
+                <button
+                  key={link.id}
+                  type="button"
+                  onClick={() => setActiveTab(link.id)}
+                  className={`text-sm font-medium whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                    active
+                      ? 'border-teal-600 text-teal-700 font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                  }`}
+                >
+                  {link.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: 1 Primary Action */}
+          <div className="flex items-center gap-3 shrink-0">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-teal-600 rounded-lg hover:bg-teal-700 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                {t.nav.dashboard}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('auth')}
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                {t.actions.signIn}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Secondary Workspace Toolbar (outside top bar 3-zone contract) */}
+        <div className="bg-slate-50 border-t border-slate-200/80">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-4 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setLang(lang === 'ar' ? 'fr' : 'ar')}
+                className="font-semibold text-slate-700 hover:text-teal-700 whitespace-nowrap shrink-0 py-1"
+              >
+                {t.actions.switchLang}
+              </button>
+
+              {user && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1 ${
+                      activeTab === 'profile' ? 'text-teal-700 font-semibold' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    {publicUser?.displayName || user.displayName || t.nav.profile}
+                  </button>
+                </>
+              )}
+
+              {isAdmin && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('admin')}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1 ${
+                      activeTab === 'admin' ? 'text-teal-700 font-semibold' : 'text-slate-700 hover:text-teal-700'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                    {t.nav.admin}
+                  </button>
+                </>
+              )}
+
+              <span className="text-slate-300" aria-hidden="true">|</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('developer')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1 ${
+                  activeTab === 'developer' ? 'text-teal-700 font-semibold' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                {t.nav.developer}
+              </button>
+
+              <span className="text-slate-300" aria-hidden="true">|</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('release')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1 ${
+                  activeTab === 'release' ? 'text-teal-700 font-semibold' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'الجاهزية للموبايل' : 'Mobile & Release'}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              <PWAInstallButton lang={lang} />
+
+              {user && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowNotifs((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    aria-label="Notifications"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    <span className="tabular-nums font-semibold">{unreadNotifs}</span>
+                  </button>
+
+                  {showNotifs && (
+                    <div className="absolute end-0 mt-2 w-80 max-w-[90vw] rounded-xl bg-white border border-slate-200 shadow-lg p-3 z-50 space-y-2">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="font-bold text-slate-900 text-xs">
+                          {lang === 'ar' ? 'الإشعارات' : 'Notifications'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowNotifs(false)}
+                          className="text-slate-500 hover:text-slate-900 text-xs"
+                        >
+                          {t.actions.cancel}
+                        </button>
+                      </div>
+                      {notifications.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-4 text-center">
+                          {t.empty.noNotifications}
+                        </p>
+                      ) : (
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                          {notifications.slice(0, 8).map((n) => (
+                            <div
+                              key={n.id}
+                              className={`py-2.5 text-xs space-y-1 ${n.read ? 'opacity-65' : ''}`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="font-semibold text-slate-900">
+                                  {lang === 'ar' ? n.titleAr : n.titleFr}
+                                </p>
+                                {!n.read && (
+                                  <button
+                                    type="button"
+                                    onClick={() => markNotificationRead(n.id)}
+                                    className="text-teal-700 hover:underline shrink-0 inline-flex items-center gap-0.5"
+                                    title={lang === 'ar' ? 'تحديد كمقروء' : 'Marquer lu'}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-slate-600">{lang === 'ar' ? n.bodyAr : n.bodyFr}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex items-center gap-1 text-slate-600 hover:text-rose-700 whitespace-nowrap shrink-0 py-1"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t.actions.signOut}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Fixed Bottom Navigation (<= 15% mobile viewport height, 44px+ hitboxes) */}
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 min-h-[3.75rem] safe-bottom"
+        aria-label="Mobile navigation"
+      >
+        {[
+          { id: 'home' as ActiveTab, label: t.nav.home, icon: Home },
+          { id: 'jobs' as ActiveTab, label: t.nav.jobs, icon: Briefcase },
+          { id: 'services' as ActiveTab, label: t.nav.services, icon: Wrench },
+          { id: 'matching' as ActiveTab, label: t.nav.matching, icon: Sparkles },
+          { id: 'messages' as ActiveTab, label: t.nav.messages, icon: MessageSquare },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                active ? 'text-teal-700 font-semibold' : 'text-slate-600'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="truncate max-w-[68px]">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </>
+  );
+};
