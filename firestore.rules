@@ -167,8 +167,8 @@ service cloud.firestore {
         (!('qualifications' in data) || (data.qualifications is string && data.qualifications.size() <= 600)) &&
         isValidWilaya(data.wilayaCode) &&
         (!('commune' in data) || (data.commune is string && data.commune.size() <= 80)) &&
-        (!('salaryMinDzd' in data) || (data.salaryMinDzd is number && data.salaryMinDzd >= 0 && data.salaryMinDzd <= 100000000)) &&
-        (!('salaryMaxDzd' in data) || (data.salaryMaxDzd is number && data.salaryMaxDzd >= 0 && data.salaryMaxDzd <= 100000000)) &&
+        (!('salaryMinDzd' in data) || (data.salaryMinDzd is number && data.salaryMinDzd >= 0 && data.salaryMinDzd <= 5000000)) &&
+        (!('salaryMaxDzd' in data) || (data.salaryMaxDzd is number && data.salaryMaxDzd >= 0 && data.salaryMaxDzd <= 5000000)) &&
         (!('salaryMinDzd' in data) || !('salaryMaxDzd' in data) || data.salaryMaxDzd >= data.salaryMinDzd) &&
         (!('salaryNegotiable' in data) || data.salaryNegotiable is bool) &&
         (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 30)) &&
@@ -204,7 +204,7 @@ service cloud.firestore {
         hasNoFraudPatterns(data.title + ' ' + data.description) &&
         data.category in ['electrical', 'plumbing', 'carpentry', 'construction', 'cleaning', 'transportation', 'photography', 'graphic_design', 'video_editing', 'programming', 'marketing', 'education', 'maintenance', 'other'] &&
         data.pricingModel in ['fixed', 'hourly', 'quote'] &&
-        (!('priceDzd' in data) || (data.priceDzd is number && data.priceDzd >= 0 && data.priceDzd <= 100000000)) &&
+        (!('priceDzd' in data) || (data.priceDzd is number && data.priceDzd >= 0 && data.priceDzd <= 5000000)) &&
         isValidWilaya(data.wilayaCode) &&
         (!('commune' in data) || (data.commune is string && data.commune.size() <= 80)) &&
         data.availability is string && data.availability.size() >= 2 && data.availability.size() <= 160 &&
@@ -227,7 +227,7 @@ service cloud.firestore {
         (!('commune' in data) || (data.commune is string && data.commune.size() <= 80)) &&
         data.details is string && data.details.size() >= 10 && data.details.size() <= 1500 &&
         (!('preferredDate' in data) || (data.preferredDate is string && data.preferredDate.size() <= 30)) &&
-        (!('budgetDzd' in data) || (data.budgetDzd is number && data.budgetDzd >= 0 && data.budgetDzd <= 100000000)) &&
+        (!('budgetDzd' in data) || (data.budgetDzd is number && data.budgetDzd >= 0 && data.budgetDzd <= 5000000)) &&
         data.status in ['pending', 'accepted', 'in_progress', 'completed', 'cancelled'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -275,10 +275,11 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientId', 'senderId', 'type', 'titleAr', 'titleFr', 'bodyAr', 'bodyFr', 'read', 'createdAt']) &&
-        data.keys().hasOnly(['recipientId', 'senderId', 'type', 'titleAr', 'titleFr', 'bodyAr', 'bodyFr', 'linkTab', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['recipientId', 'senderId', 'type', 'contextId', 'titleAr', 'titleFr', 'bodyAr', 'bodyFr', 'linkTab', 'read', 'createdAt']) &&
         isValidId(data.recipientId) &&
         isValidId(data.senderId) &&
         data.type in ['application', 'service_request', 'message', 'moderation', 'system'] &&
+        (!('contextId' in data) || isValidId(data.contextId)) &&
         data.titleAr is string && data.titleAr.size() <= 160 &&
         data.titleFr is string && data.titleFr.size() <= 160 &&
         data.bodyAr is string && data.bodyAr.size() <= 400 &&
@@ -286,6 +287,37 @@ service cloud.firestore {
         (!('linkTab' in data) || (data.linkTab is string && data.linkTab.size() <= 40)) &&
         data.read is bool &&
         data.createdAt is timestamp;
+    }
+
+    function isAuthorizedNotificationCreate(data) {
+      return isAdmin() || (
+        isEligibleUser() &&
+        data.recipientId != request.auth.uid &&
+        'contextId' in data &&
+        isValidId(data.contextId) && (
+          (data.type == 'application' &&
+            exists(/databases/$(database)/documents/applications/$(data.contextId)) && (
+              (get(/databases/$(database)/documents/applications/$(data.contextId)).data.applicantId == request.auth.uid &&
+               get(/databases/$(database)/documents/applications/$(data.contextId)).data.employerId == data.recipientId) ||
+              (get(/databases/$(database)/documents/applications/$(data.contextId)).data.employerId == request.auth.uid &&
+               get(/databases/$(database)/documents/applications/$(data.contextId)).data.applicantId == data.recipientId)
+            )
+          ) ||
+          (data.type == 'service_request' &&
+            exists(/databases/$(database)/documents/serviceRequests/$(data.contextId)) && (
+              (get(/databases/$(database)/documents/serviceRequests/$(data.contextId)).data.customerId == request.auth.uid &&
+               get(/databases/$(database)/documents/serviceRequests/$(data.contextId)).data.providerId == data.recipientId) ||
+              (get(/databases/$(database)/documents/serviceRequests/$(data.contextId)).data.providerId == request.auth.uid &&
+               get(/databases/$(database)/documents/serviceRequests/$(data.contextId)).data.customerId == data.recipientId)
+            )
+          ) ||
+          (data.type == 'message' &&
+            exists(/databases/$(database)/documents/conversations/$(data.contextId)) &&
+            request.auth.uid in get(/databases/$(database)/documents/conversations/$(data.contextId)).data.participantIds &&
+            data.recipientId in get(/databases/$(database)/documents/conversations/$(data.contextId)).data.participantIds
+          )
+        )
+      );
     }
 
     function isValidFavorite(data) {
@@ -365,7 +397,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'capabilities', 'wilayaCode', 'commune', 'headline', 'bio', 'visibility', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && isOwner(userId)));
 
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
@@ -379,7 +411,7 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'address', 'cvFileName', 'cvStoragePath', 'cvSha256', 'cvUrl', 'updatedAt']);
-        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+        allow delete: if isValidId(userId) && isValidId(docId) && (isAdmin() || (isVerifiedUser() && isOwner(userId)));
       }
     }
 
@@ -405,7 +437,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['skills', 'qualifications', 'experienceYears', 'experiences', 'education', 'certificates', 'portfolioItems', 'preferredTypes', 'preferredWilayas', 'availability', 'visibility', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(userId) && (isAdmin() || (isOwner(userId) && isEligibleUser()));
+      allow delete: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && isOwner(userId)));
     }
 
     // 4. Companies
@@ -431,7 +463,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sector', 'wilayaCode', 'commune', 'description', 'website', 'size', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(companyId) && (isAdmin() || (isOwner(existing().ownerId) && isEligibleUser()));
+      allow delete: if isValidId(companyId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().ownerId)));
     }
 
     // 5. Jobs
@@ -459,7 +491,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'professionCategory', 'employmentType', 'requiredSkills', 'qualifications', 'wilayaCode', 'commune', 'salaryMinDzd', 'salaryMaxDzd', 'salaryNegotiable', 'deadline', 'status', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(jobId) && (isAdmin() || (isOwner(existing().employerId) && isEligibleUser()));
+      allow delete: if isValidId(jobId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().employerId)));
     }
 
     // 6. Job Applications (deterministic ID: {jobId}_{applicantId})
@@ -496,6 +528,13 @@ service cloud.firestore {
             isEligibleUser() &&
             !(existing().status in ['accepted', 'rejected']) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) || (
+            existing().applicantId == request.auth.uid &&
+            isEligibleUser() &&
+            incoming().applicantName == 'حساب محذوف / Compte supprimé' &&
+            incoming().coverLetter == '[تم حذف المحتوى بعد إغلاق الحساب / Contenu supprimé]' &&
+            incoming().cvSummary == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['applicantName', 'coverLetter', 'cvSummary', 'updatedAt'])
           )
         );
       allow delete: if isValidId(applicationId) && isAdmin();
@@ -525,7 +564,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'pricingModel', 'priceDzd', 'wilayaCode', 'commune', 'availability', 'portfolioCaptions', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(serviceId) && (isAdmin() || (isOwner(existing().providerId) && isEligibleUser()));
+      allow delete: if isValidId(serviceId) && (isAdmin() || (isVerifiedUser() && isOwner(existing().providerId)));
     }
 
     // 8. Service Requests
@@ -565,6 +604,12 @@ service cloud.firestore {
                 incoming().status == 'cancelled' &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
             )
+          ) || (
+            isEligibleUser() &&
+            existing().customerId == request.auth.uid &&
+            incoming().customerName == 'حساب محذوف / Compte supprimé' &&
+            (!('commune' in incoming()) || incoming().commune == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'commune', 'updatedAt'])
           )
         );
       allow delete: if isValidId(requestId) && isAdmin();
@@ -585,9 +630,22 @@ service cloud.firestore {
         get(/databases/$(database)/documents/serviceRequests/$(incoming().serviceRequestId)).data.customerId == request.auth.uid &&
         get(/databases/$(database)/documents/serviceRequests/$(incoming().serviceRequestId)).data.serviceId == incoming().serviceId &&
         get(/databases/$(database)/documents/serviceRequests/$(incoming().serviceRequestId)).data.providerId == incoming().providerId;
-      allow update: if isValidId(reviewId) && isAdmin() &&
-        isValidReview(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['moderationStatus']);
+      allow update: if isValidId(reviewId) && isValidReview(incoming()) && (
+        (isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['moderationStatus'])) ||
+        (isEligibleUser() &&
+          existing().authorId == request.auth.uid &&
+          incoming().serviceId == existing().serviceId &&
+          incoming().serviceRequestId == existing().serviceRequestId &&
+          incoming().providerId == existing().providerId &&
+          incoming().authorId == existing().authorId &&
+          incoming().rating == existing().rating &&
+          incoming().comment == existing().comment &&
+          incoming().moderationStatus == existing().moderationStatus &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().authorName == 'مستخدم محذوف / Utilisateur supprimé' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['authorName']))
+      );
       allow delete: if isValidId(reviewId) && isAdmin();
     }
 
@@ -605,13 +663,26 @@ service cloud.firestore {
       allow update: if isValidId(conversationId) && isVerifiedUser() &&
         isValidConversation(incoming()) &&
         incoming().participantIds == existing().participantIds &&
-        incoming().participantNames == existing().participantNames &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() || (
+          (incoming().participantNames == existing().participantNames && (
+            isAdmin() || (
+              isEligibleUser() &&
+              request.auth.uid in existing().participantIds &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'unreadBy', 'updatedAt'])
+            )
+          )) || (
             isEligibleUser() &&
             request.auth.uid in existing().participantIds &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'unreadBy', 'updatedAt'])
+            (
+              (existing().participantIds[0] == request.auth.uid &&
+                incoming().participantNames[0] == 'حساب محذوف / Compte supprimé' &&
+                incoming().participantNames[1] == existing().participantNames[1]) ||
+              (existing().participantIds[1] == request.auth.uid &&
+                incoming().participantNames[1] == 'حساب محذوف / Compte supprimé' &&
+                incoming().participantNames[0] == existing().participantNames[0])
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['participantNames', 'unreadBy', 'updatedAt'])
           )
         );
       allow delete: if isValidId(conversationId) && isAdmin();
@@ -630,7 +701,16 @@ service cloud.firestore {
           incoming().senderId == request.auth.uid &&
           incoming().createdAt == request.time &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
-        allow update: if false;
+        allow update: if isValidId(conversationId) && isValidId(messageId) &&
+          isEligibleUser() &&
+          isValidMessage(incoming()) &&
+          existing().senderId == request.auth.uid &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds &&
+          incoming().senderId == existing().senderId &&
+          incoming().body == existing().body &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().senderName == 'حساب محذوف / Compte supprimé' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['senderName']);
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
       }
     }
@@ -639,7 +719,7 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (existing().recipientId == request.auth.uid || isAdmin());
       allow list: if isAdmin() || (isSignedIn() && existing().recipientId == request.auth.uid);
-      allow create: if isValidId(notificationId) && (isAdmin() || isEligibleUser()) &&
+      allow create: if isValidId(notificationId) && isAuthorizedNotificationCreate(incoming()) &&
         isValidNotification(incoming()) &&
         incoming().senderId == request.auth.uid &&
         incoming().read == false &&
@@ -652,7 +732,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['read']) && (
           isAdmin() || (isEligibleUser() && existing().recipientId == request.auth.uid)
         );
-      allow delete: if isValidId(notificationId) && (isAdmin() || (isEligibleUser() && existing().recipientId == request.auth.uid));
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isVerifiedUser() && existing().recipientId == request.auth.uid));
     }
 
     // 12. Favorites
@@ -665,7 +745,7 @@ service cloud.firestore {
         favoriteId == (request.auth.uid + '_' + incoming().targetType + '_' + incoming().targetId) &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(favoriteId) && (isAdmin() || (isEligibleUser() && existing().userId == request.auth.uid));
+      allow delete: if isValidId(favoriteId) && (isAdmin() || (isVerifiedUser() && existing().userId == request.auth.uid));
     }
 
     // 13. Reports
@@ -698,5 +778,15 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if false;
     }
+
+    // 15. Server-side Account Deletion Jobs & Locks (strictly inaccessible to clients)
+    match /accountDeletionJobs/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /accountDeletionLocks/{uid} {
+      allow read, write: if false;
+    }
   }
 }
+

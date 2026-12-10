@@ -66,7 +66,7 @@ jobs:
           bun --version
           firebase --version
 
-      - name: Run TypeScript check, rules lint, named-DB equivalence, and 15 unit/HTTP tests
+      - name: Run TypeScript check, rules lint, named-DB equivalence, and 40 unit/HTTP tests
         shell: bash
         run: |
           set -euo pipefail
@@ -75,7 +75,7 @@ jobs:
           bun run test:named-db
           bun run test
 
-      - name: Run all 19 Auth, Firestore & Storage Emulator rules tests (isolated demo project)
+      - name: Run all 22 Auth, Firestore & Storage Emulator rules tests (isolated demo project)
         shell: bash
         run: >
           firebase --project demo-forsati-dz-rules emulators:exec

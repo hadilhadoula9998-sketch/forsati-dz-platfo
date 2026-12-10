@@ -14,6 +14,7 @@ import {
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
+  updateProfile,
 } from '../lib/firebase';
 import { fetchUserBundle } from '../lib/marketplaceService';
 import type { CapabilityRole } from '../types/marketplace';
@@ -121,6 +122,23 @@ export const AuthView: React.FC = () => {
           return;
         }
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanDisplayName = displayName.trim().slice(0, 80);
+        if (cleanDisplayName.length >= 2) {
+          await updateProfile(cred.user, { displayName: cleanDisplayName }).catch(() => undefined);
+        }
+        try {
+          sessionStorage.setItem(
+            'forsati_onboarding_draft',
+            JSON.stringify({
+              uid: cred.user.uid,
+              displayName: cleanDisplayName,
+              wilayaCode,
+              capabilities: selectedRoles,
+            })
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
         await sendEmailVerification(cred.user);
         setInfoMsg(
           lang === 'ar'
@@ -370,6 +388,18 @@ export const AuthView: React.FC = () => {
             </span>
           </button>
         </form>
+
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500">
+          <button type="button" onClick={() => setActiveTab('privacy')} className="hover:text-teal-700 hover:underline">
+            {t.nav.privacy}
+          </button>
+          <button type="button" onClick={() => setActiveTab('terms')} className="hover:text-teal-700 hover:underline">
+            {t.nav.terms}
+          </button>
+          <button type="button" onClick={() => setActiveTab('support')} className="hover:text-teal-700 hover:underline">
+            {t.nav.support}
+          </button>
+        </div>
       </div>
     </div>
   );

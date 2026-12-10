@@ -24,17 +24,19 @@
 
 ## 2. Firebase Security & Deployment Checklist (Gated)
 
-**Release Gate:** Do **not** deploy rules or production builds until GitHub Actions workflow `.github/workflows/firebase-emulator-tests.yml` completes green (`19/19` Emulator tests passing on `demo-forsati-dz-rules`).
+**Release Gate:** Do **not** deploy rules or production builds until GitHub Actions workflow `.github/workflows/firebase-emulator-tests.yml` completes green (**22/22** Emulator tests passing on `demo-forsati-dz-rules`, **40/40** unit/HTTP tests, and **4/4** named-DB checks).
 
 1. Push repository changes to GitHub and verify **Firebase Emulator Security Tests** passes:
    - `bun run lint` (`tsc --noEmit`)
    - `./node_modules/.bin/eslint firestore.rules`
    - `bun run test:named-db` (**4/4** named-DB equivalence checks)
-   - `bun run test` (**15/15** CV, fraud/salary, and server HTTP security tests)
-   - `firebase --project demo-forsati-dz-rules emulators:exec --only auth,firestore,storage` (**19/19** Auth, Firestore, and Storage tests)
-2. Verify Firebase Console settings for `gen-lang-client-0135957083`:
+   - `bun run test` (**40/40** CV, fraud/salary, retention, account deletion, developer contact, and server HTTP security tests)
+   - `firebase --project demo-forsati-dz-rules emulators:exec --only auth,firestore,storage` (**22/22** Auth, Firestore, and Storage tests)
+2. Verify Firebase Console & Cloud IAM settings for `gen-lang-client-0135957083`:
    - Enable Email/Password and Google Sign-In providers under **Authentication -> Sign-in method**.
    - Add production web domain and Android/iOS redirect domains under **Authentication -> Settings -> Authorized domains**.
+   - Confirm Cloud Run runtime service account (`ais-sandbox@ais-europe-west3-4c7524cbea4a4.iam.gserviceaccount.com` or your production Cloud Run SA) holds **`roles/datastore.user`** on project `gen-lang-client-0135957083` so `FirestoreServerAccountDeletionStore`, `verifyUserFirestoreCleanup`, and `runReportsRetentionJob` operate durably across instances; then set `REQUIRE_SA_FIRESTORE_VERIFY=true`.
+   - Confirm Cloud Storage bucket `gen-lang-client-0135957083.firebasestorage.app` is provisioned with **Uniform Bucket-Level Access (UBLA)** enabled and a **Managed Folder** at `cvs/` scoped via a custom IAM role (`storage.objects.list`, `storage.objects.delete`, `storage.objects.get`) to the Cloud Run SA.
    - Confirm server environment variables (`GEMINI_API_KEY` if AI matching enhancement is enabled, `PORT=3000`, `NODE_ENV=production`) are configured strictly server-side (never `VITE_*`).
 3. Deploy rules and indexes only after CI passes:
    ```bash
@@ -131,7 +133,7 @@
 | Service / Store | Purpose | Required Credentials (Never Commit) |
 | :--- | :--- | :--- |
 | **GitHub** | CI Emulator verification (`firebase-emulator-tests.yml`) | Repository access on `main` (uses zero Firebase secrets) |
-| **Firebase / Google Cloud** | Auth, Firestore (`ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7`), Storage, FCM | `firebase login` owner/admin auth, `GEMINI_API_KEY` (server-side only), Android `google-services.json`, iOS `GoogleService-Info.plist` |
+| **Firebase / Google Cloud** | Auth, Firestore (`ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7`), Storage, FCM | `firebase login` owner/admin auth, Cloud Run SA `roles/datastore.user` + `cvs/` IAM, `GEMINI_API_KEY` (server-side only), Android `google-services.json`, iOS `GoogleService-Info.plist` |
 | **Google Play Console** | Android `.aab` distribution | Play Developer account, upload keystore `.jks` + passwords |
 | **Apple Developer / App Store Connect** | iOS `.ipa` signing & distribution | Apple Developer membership, Distribution Certificate, Provisioning Profile, APNs `.p8` key |
 | **Production Web Host** | Hosting `server.ts` + HTTPS domain + `/.well-known/` links | HTTPS domain for App Links / Universal Links, `assetlinks.json`, `apple-app-site-association` |
@@ -144,8 +146,9 @@
 - [x] **Zero Government ID Collection:** App explicitly prohibits collecting national ID cards or biometric documents.
 - [x] **Strict PII Isolation:** Email, phone, address, and CV metadata reside exclusively in `/users/{uid}/private/info` (readable/writable only by owner and verified admins).
 - [x] **Verified CV Handling:** Magic-byte validation + SHA-256 verification on `/api/cv/validate` requires verified Firebase Bearer auth; Storage Rules isolate `cvs/{uid}/{fileName}` with `allow list: if false`.
+- [x] **Account Deletion & Reports Retention:** Server-verified Storage -> Firestore -> Auth deletion lifecycle plus SA-authenticated `reports` anonymization (`reporterId -> deleted_account`) and 180-day TTL purge on resolved/dismissed reports.
 - [x] **Suspended Account Lockout:** Suspended users cannot publish, apply, request services, message, or self-reactivate.
 - [x] **PWA Cache Isolation:** Service worker precaches only static shell assets and excludes `/api/*`, `/__*`, Firestore, Auth, and Storage objects.
 - [x] **Minimal Mobile Permissions:** Only `INTERNET` and optional `POST_NOTIFICATIONS` (Push) — no background location, contacts, microphone, or broad storage permissions.
 
-*Status: Web/PWA ready pending CI Emulator Gate (`19/19`). Native Android/iOS artifacts (`.apk`, `.aab`, `.ipa`) are prepared via `capacitor.config.json` and runtime bridges, and require external Android SDK / macOS Xcode build machines.*
+*Status: Code hardening complete locally (40/40 unit/HTTP, 4/4 named-DB, Phase 21.5). Production go-live remains gated on enabling `firebasestorage.googleapis.com` & provisioning Cloud Run SA Firestore/Storage IAM on `gen-lang-client-0135957083`, pushing changes to `main`, running the 22/22 CI Emulator suite, and building signed mobile binaries externally.*

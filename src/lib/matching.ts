@@ -178,6 +178,8 @@ export interface ListingRiskOptions {
   priceDzd?: number;
 }
 
+export const MAX_COMPENSATION_DZD = 5_000_000;
+
 export function evaluateListingRisk(
   title: string,
   description: string,
@@ -210,13 +212,16 @@ export function evaluateListingRisk(
     flagsFr.push('Le salaire maximum doit être supérieur ou égal au salaire minimum.');
   }
 
-  if (typeof salaryMaxDzd === 'number' && salaryMaxDzd > 5000000) {
+  if (
+    (typeof options?.salaryMinDzd === 'number' && options.salaryMinDzd > MAX_COMPENSATION_DZD) ||
+    (typeof salaryMaxDzd === 'number' && salaryMaxDzd > MAX_COMPENSATION_DZD)
+  ) {
     hasInvalidCompensation = true;
     flagsAr.push('الأجر المصرح به مرتفع جداً مقارنة بالسوق، يرجى التحقق.');
     flagsFr.push('Rémunération anormalement élevée par rapport au marché ; vérification requise.');
   }
 
-  if (typeof options?.priceDzd === 'number' && options.priceDzd > 5000000) {
+  if (typeof options?.priceDzd === 'number' && options.priceDzd > MAX_COMPENSATION_DZD) {
     hasInvalidCompensation = true;
     flagsAr.push('السعر المصرح به للخدمة مرتفع جداً مقارنة بالسوق، يرجى التحقق.');
     flagsFr.push('Tarif du service anormalement élevé par rapport au marché ; vérification requise.');

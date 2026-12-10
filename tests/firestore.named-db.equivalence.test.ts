@@ -69,9 +69,9 @@ describe('Named Firestore Database Rules Equivalence & Emulator Alignment', () =
     expect(executableRules).toContain('request.auth.token.admin == true');
   });
 
-  it('confirms all 19 Emulator tests and all DD-01..DD-12 specs target the exact firebase.json rulesets', () => {
+  it('confirms all 22 Emulator tests and all DD-01..DD-12 specs target the exact firebase.json rulesets', () => {
     const itCalls = emulatorSuite.match(/\bit\s*\(/g) ?? [];
-    expect(itCalls).toHaveLength(19);
+    expect(itCalls).toHaveLength(22);
     expect(DIRTY_DOZEN_TESTS).toHaveLength(12);
     for (const id of ['DD-04', 'DD-08', 'DD-09', 'DD-10', 'DD-11', 'DD-12']) {
       expect(emulatorSuite).toContain(id);
@@ -79,5 +79,8 @@ describe('Named Firestore Database Rules Equivalence & Emulator Alignment', () =
     expect(emulatorSuite).toContain('Phase A:');
     expect(emulatorSuite).toContain('Phase C:');
     expect(emulatorSuite).toContain('Phase D:');
+    expect(emulatorSuite).toContain('Phase E:');
+    expect(emulatorSuite).toContain('Phase F:');
+    expect(emulatorSuite).toContain('Phase G:');
   });
 });

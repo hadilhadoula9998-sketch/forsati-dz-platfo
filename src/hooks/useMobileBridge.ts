@@ -43,6 +43,9 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
   'eligibility',
   'developer',
   'release',
+  'privacy',
+  'terms',
+  'support',
 ]);
 
 function resolveTabFromUrl(rawUrl: string): ActiveTab | null {

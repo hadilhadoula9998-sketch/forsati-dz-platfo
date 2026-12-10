@@ -233,6 +233,7 @@
         "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "type": { "type": "string", "enum": ["application", "service_request", "message", "moderation", "system"] },
+        "contextId": { "type": "string", "maxLength": 128 },
         "titleAr": { "type": "string", "maxLength": 160 },
         "titleFr": { "type": "string", "maxLength": 160 },
         "bodyAr": { "type": "string", "maxLength": 400 },

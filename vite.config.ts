@@ -15,6 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: '/',
+          lang: 'ar',
+          dir: 'rtl',
           name: 'FORSATI DZ — فرصتي DZ',
           short_name: 'FORSATI DZ',
           description: 'Algerian employment, freelance, and local services marketplace across 58 wilayas.',
@@ -103,6 +105,32 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/@firebase/firestore') || id.includes('node_modules/firebase/firestore')) {
+              return 'vendor-firestore';
+            }
+            if (id.includes('node_modules/@firebase/auth') || id.includes('node_modules/firebase/auth')) {
+              return 'vendor-firebase-auth';
+            }
+            if (id.includes('node_modules/@firebase/') || id.includes('node_modules/firebase/')) {
+              return 'vendor-firebase-core';
+            }
+            if (id.includes('node_modules/lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('node_modules/motion')) {
+              return 'vendor-motion';
+            }
+            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
+              return 'vendor-react';
+            }
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

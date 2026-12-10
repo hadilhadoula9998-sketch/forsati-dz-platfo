@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Sparkles } from 'lucide-react';
+import { RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALGERIA_WILAYAS, getWilayaLabel } from '../data/algeria';
 import { TRANSLATIONS } from '../data/i18n';
-import type { MatchExplanation } from '../lib/matching';
+import { computeDeterministicMatch, type MatchExplanation } from '../lib/matching';
 
 export const MatchingView: React.FC = () => {
-  const { lang, profile, publicUser, jobs, services, setActiveTab } = useApp();
+  const { lang, user, profile, publicUser, jobs, services, setActiveTab } = useApp();
   const t = TRANSLATIONS[lang];
 
   const [skillsInput, setSkillsInput] = useState(
@@ -19,6 +19,11 @@ export const MatchingView: React.FC = () => {
   const [matches, setMatches] = useState<MatchExplanation[]>([]);
   const [modeUsed, setModeUsed] = useState<'deterministic' | 'ai_enhanced'>('deterministic');
   const [loading, setLoading] = useState(false);
+
+  const isEligibleVerified =
+    Boolean(user?.emailVerified) &&
+    publicUser?.accountStatus === 'active' &&
+    publicUser?.isAdultConfirmed === true;
 
   useEffect(() => {
     if (profile) {
@@ -35,6 +40,16 @@ export const MatchingView: React.FC = () => {
   const runMatching = async () => {
     setLoading(true);
     try {
+      const candidateProfile = {
+        skills: skillsInput.split(',').map((s) => s.trim()).filter(Boolean),
+        qualifications: quals,
+        experienceYears: Number(expYears) || 0,
+        wilayaCode,
+        preferredWilayas: profile?.preferredWilayas || [wilayaCode],
+        preferredTypes: profile?.preferredTypes || ['permanent'],
+        availability,
+      };
+
       const opportunities = [
         ...jobs.map((j) => ({
           id: j.id,
@@ -58,31 +73,38 @@ export const MatchingView: React.FC = () => {
         })),
       ];
 
-      const res = await fetch('/api/match', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          profile: {
-            skills: skillsInput.split(',').map((s) => s.trim()).filter(Boolean),
-            qualifications: quals,
-            experienceYears: Number(expYears) || 0,
-            wilayaCode,
-            preferredWilayas: profile?.preferredWilayas || [wilayaCode],
-            preferredTypes: profile?.preferredTypes || ['permanent'],
-            availability,
+      if (user && isEligibleVerified) {
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/match', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
           },
-          opportunities,
-          useAI: true,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          mode: 'deterministic' | 'ai_enhanced';
-          matches: MatchExplanation[];
-        };
-        setModeUsed(data.mode);
-        setMatches(data.matches);
+          body: JSON.stringify({
+            profile: candidateProfile,
+            opportunities,
+            useAI: true,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            mode: 'deterministic' | 'ai_enhanced';
+            matches: MatchExplanation[];
+          };
+          setModeUsed(data.mode);
+          setMatches(data.matches);
+          return;
+        }
       }
+
+      // Deterministic local computation for visitors / unverified browsers without calling server AI API
+      const localResults = opportunities
+        .slice(0, 20)
+        .map((opp) => computeDeterministicMatch(candidateProfile, opp))
+        .sort((a, b) => b.score - a.score);
+      setModeUsed('deterministic');
+      setMatches(localResults);
     } finally {
       setLoading(false);
     }
@@ -92,7 +114,7 @@ export const MatchingView: React.FC = () => {
     if (jobs.length > 0 || services.length > 0) {
       runMatching();
     }
-  }, [jobs.length, services.length]);
+  }, [jobs.length, services.length, isEligibleVerified]);
 
   const allItemsMap = new Map<string, { title: string; kind: 'job' | 'service'; wilayaCode: string }>();
   jobs.forEach((j) => allItemsMap.set(j.id, { title: j.title, kind: 'job', wilayaCode: j.wilayaCode }));
@@ -115,6 +137,28 @@ export const MatchingView: React.FC = () => {
             : (lang === 'ar' ? 'الوضع: مطابقة حسابية دقيقة' : 'Mode : correspondance déterministe')}
         </div>
       </div>
+
+      {!isEligibleVerified && (
+        <div className="bg-slate-100 border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? 'تُعرض النتائج الآن بالحساب المحلي. لتفعيل التحليل الخادمي المعزّز بالذكاء الاصطناعي، سجّل الدخول وأكمل الأهلية (18+).'
+                : 'Mode local actif. Connectez-vous et confirmez votre éligibilité (18+) pour activer l’analyse serveur par IA.'}
+            </span>
+          </div>
+          {!user && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('auth')}
+              className="font-semibold text-teal-700 hover:underline shrink-0"
+            >
+              {t.actions.signIn}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Criteria Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">

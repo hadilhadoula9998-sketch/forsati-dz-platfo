@@ -1078,6 +1078,24 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
         })
       );
 
+      // Server-only deletion state & lock collections remain strictly locked against all client access
+      await assertFails(unauthDb.collection('accountDeletionJobs').doc('del_probe').get());
+      await assertFails(eligibleDb.collection('accountDeletionJobs').doc('del_eligible').get());
+      await assertFails(
+        eligibleDb.collection('accountDeletionJobs').doc('del_eligible').set({
+          deletionId: 'del_eligible',
+          uid: 'eligible_uid',
+          stage: 'completed',
+        })
+      );
+      await assertFails(eligibleDb.collection('accountDeletionLocks').doc('eligible_uid').get());
+      await assertFails(
+        eligibleDb.collection('accountDeletionLocks').doc('eligible_uid').set({
+          uid: 'eligible_uid',
+          lockToken: 'spoof',
+        })
+      );
+
       // Missing-profile Google OAuth first-time user prior to adult confirmation is blocked from marketplace ops
       await assertFails(
         missingProfileDb.collection('jobs').doc('job_no_profile').set({
@@ -1515,5 +1533,427 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
         })
       );
     });
+
+    it('Phase E: restricts notifications to linked contexts, enforces 5M DZD limit, and allows owner self-deletion', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await seedUserDoc(db, 'owner_uid', { displayName: 'Owner Account' });
+        await seedUserDoc(db, 'other_uid', { displayName: 'Other User' });
+        await seedUserDoc(db, 'stranger_uid', { displayName: 'Stranger User' });
+        await db.collection('users').doc('owner_uid').collection('private').doc('info').set({
+          uid: 'owner_uid',
+          email: 'owner@example.dz',
+          phone: '0550112233',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection('profiles').doc('owner_uid').set({
+          uid: 'owner_uid',
+          skills: ['React'],
+          experienceYears: 3,
+          availability: 'immediate',
+          visibility: 'public',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection('jobs').doc('job_owner_1').set({
+          employerId: 'owner_uid',
+          companyName: 'Owner Co',
+          title: 'Owner Software Role',
+          description: 'Legitimate job posting by owner account for Phase E test.',
+          professionCategory: 'tech_it',
+          employmentType: 'permanent',
+          requiredSkills: ['React'],
+          wilayaCode: '16',
+          status: 'open',
+          moderationStatus: 'active',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection('applications').doc('job_owner_1_other_uid').set({
+          jobId: 'job_owner_1',
+          jobTitle: 'Owner Software Role',
+          employerId: 'owner_uid',
+          applicantId: 'other_uid',
+          applicantName: 'Other User',
+          coverLetter: 'Valid application connecting other_uid and owner_uid.',
+          status: 'submitted',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection('conversations').doc('conv_owner_other').set({
+          participantIds: ['other_uid', 'owner_uid'],
+          participantNames: ['Other User', 'Owner Account'],
+          contextType: 'direct',
+          lastMessage: 'Bonjour',
+          unreadBy: [],
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      const ownerDb = testEnv
+        .authenticatedContext('owner_uid', { email: 'owner@example.dz', email_verified: true })
+        .firestore();
+      const otherDb = testEnv
+        .authenticatedContext('other_uid', { email: 'other@example.dz', email_verified: true })
+        .firestore();
+      const strangerDb = testEnv
+        .authenticatedContext('stranger_uid', { email: 'stranger@example.dz', email_verified: true })
+        .firestore();
+
+      // Unrelated stranger cannot spam notifications or spoof system type
+      await assertFails(
+        strangerDb.collection('notifications').doc('ntf_spam').set({
+          recipientId: 'owner_uid',
+          senderId: 'stranger_uid',
+          type: 'application',
+          contextId: 'job_owner_1_other_uid',
+          titleAr: 'Spam',
+          titleFr: 'Spam',
+          bodyAr: 'Spam',
+          bodyFr: 'Spam',
+          read: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertFails(
+        otherDb.collection('notifications').doc('ntf_sys_spoof').set({
+          recipientId: 'owner_uid',
+          senderId: 'other_uid',
+          type: 'system',
+          contextId: 'job_owner_1_other_uid',
+          titleAr: 'System',
+          titleFr: 'System',
+          bodyAr: 'System',
+          bodyFr: 'System',
+          read: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+
+      // Linked applicant and conversation participant succeed with matching contextId
+      await assertSucceeds(
+        otherDb.collection('notifications').doc('ntf_valid_app').set({
+          recipientId: 'owner_uid',
+          senderId: 'other_uid',
+          type: 'application',
+          contextId: 'job_owner_1_other_uid',
+          titleAr: 'طلب توظيف',
+          titleFr: 'Candidature',
+          bodyAr: 'تم التقديم',
+          bodyFr: 'Candidature envoyée',
+          read: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(
+        otherDb.collection('notifications').doc('ntf_valid_msg').set({
+          recipientId: 'owner_uid',
+          senderId: 'other_uid',
+          type: 'message',
+          contextId: 'conv_owner_other',
+          titleAr: 'رسالة جديدة',
+          titleFr: 'Nouveau message',
+          bodyAr: 'مرحبا',
+          bodyFr: 'Bonjour',
+          read: false,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+
+      // Enforce 5,000,000 DZD unified ceiling
+      await assertFails(
+        ownerDb.collection('jobs').doc('job_too_high_salary').set({
+          employerId: 'owner_uid',
+          companyName: 'Owner Co',
+          title: 'Unrealistic Salary Job',
+          description: 'Salary over 5M DZD must be rejected by Firestore rules.',
+          professionCategory: 'tech_it',
+          employmentType: 'permanent',
+          requiredSkills: ['React'],
+          wilayaCode: '16',
+          salaryMinDzd: 6000000,
+          salaryMaxDzd: 7000000,
+          status: 'open',
+          moderationStatus: 'active',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+
+      // Cross-user account deletion stays denied
+      await assertFails(strangerDb.collection('users').doc('owner_uid').delete());
+      await assertFails(strangerDb.collection('users').doc('owner_uid').collection('private').doc('info').delete());
+
+      // Owner self-service account deletion succeeds cleanly
+      await assertSucceeds(ownerDb.collection('notifications').doc('ntf_valid_app').delete());
+      await assertSucceeds(ownerDb.collection('jobs').doc('job_owner_1').delete());
+      await assertSucceeds(ownerDb.collection('profiles').doc('owner_uid').delete());
+      await assertSucceeds(ownerDb.collection('users').doc('owner_uid').collection('private').doc('info').delete());
+      await assertSucceeds(ownerDb.collection('users').doc('owner_uid').delete());
+    });
+
+    it('Phase F: allows owner self-anonymization of shared PII on account closure while blocking outsiders and field tampering', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await seedUserDoc(db, 'alice_uid', { displayName: 'Alice Benali' });
+        await seedUserDoc(db, 'bob_uid', { displayName: 'Bob Employer' });
+        await seedUserDoc(db, 'outsider_uid', { displayName: 'Outsider' });
+
+        await db.collection('jobs').doc('job_bob').set({
+          employerId: 'bob_uid',
+          companyName: 'Bob Tech',
+          title: 'Backend Engineer',
+          description: 'Node and Firebase engineer position in Algiers.',
+          professionCategory: 'tech_it',
+          employmentType: 'permanent',
+          requiredSkills: ['TypeScript'],
+          wilayaCode: '16',
+          status: 'open',
+          moderationStatus: 'active',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await db.collection('applications').doc('job_bob_alice_uid').set({
+          jobId: 'job_bob',
+          jobTitle: 'Backend Engineer',
+          employerId: 'bob_uid',
+          applicantId: 'alice_uid',
+          applicantName: 'Alice Benali',
+          coverLetter: 'Please call me at 0555001122 regarding this position.',
+          cvSummary: 'Alice CV summary',
+          status: 'submitted',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await db.collection('serviceRequests').doc('req_alice').set({
+          serviceId: 'svc_bob',
+          serviceTitle: 'Home Networking',
+          providerId: 'bob_uid',
+          customerId: 'alice_uid',
+          customerName: 'Alice Benali',
+          wilayaCode: '16',
+          commune: 'Hydra',
+          details: 'Install fiber router and cabling in apartment.',
+          status: 'completed',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await db.collection('reviews').doc('req_alice_alice_uid').set({
+          serviceId: 'svc_bob',
+          serviceRequestId: 'req_alice',
+          providerId: 'bob_uid',
+          authorId: 'alice_uid',
+          authorName: 'Alice Benali',
+          rating: 5,
+          comment: 'Clean and reliable installation.',
+          moderationStatus: 'visible',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await db.collection('conversations').doc('conv_alice_bob').set({
+          participantIds: ['alice_uid', 'bob_uid'],
+          participantNames: ['Alice Benali', 'Bob Employer'],
+          contextType: 'direct',
+          lastMessage: 'Merci',
+          unreadBy: ['alice_uid', 'bob_uid'],
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await db.collection('conversations').doc('conv_alice_bob').collection('messages').doc('msg_alice_1').set({
+          senderId: 'alice_uid',
+          senderName: 'Alice Benali',
+          body: 'Voici mon adresse email privee.',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      const aliceDb = testEnv
+        .authenticatedContext('alice_uid', { email: 'alice@example.dz', email_verified: true })
+        .firestore();
+      const outsiderDb = testEnv
+        .authenticatedContext('outsider_uid', { email: 'outsider@example.dz', email_verified: true })
+        .firestore();
+
+      const REDACTED = 'حساب محذوف / Compte supprimé';
+      const REDACTED_LETTER = '[تم حذف المحتوى بعد إغلاق الحساب / Contenu supprimé]';
+      const REDACTED_REVIEW = 'مستخدم محذوف / Utilisateur supprimé';
+
+      // Outsiders cannot anonymize Alice's shared documents
+      await assertFails(
+        outsiderDb.collection('applications').doc('job_bob_alice_uid').update({
+          applicantName: REDACTED,
+          coverLetter: REDACTED_LETTER,
+          cvSummary: '',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertFails(
+        outsiderDb.collection('reviews').doc('req_alice_alice_uid').update({
+          authorName: REDACTED_REVIEW,
+        })
+      );
+
+      // Applicant cannot abuse self-anonymization to change application status or fake arbitrary text
+      await assertFails(
+        aliceDb.collection('applications').doc('job_bob_alice_uid').update({
+          applicantName: REDACTED,
+          coverLetter: REDACTED_LETTER,
+          cvSummary: '',
+          status: 'accepted',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+
+      // Participant cannot overwrite the partner's name or review rating/comment
+      await assertFails(
+        aliceDb.collection('conversations').doc('conv_alice_bob').update({
+          participantNames: [REDACTED, 'Hacked Partner'],
+          unreadBy: ['bob_uid'],
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertFails(
+        aliceDb.collection('reviews').doc('req_alice_alice_uid').update({
+          authorName: REDACTED_REVIEW,
+          rating: 1,
+        })
+      );
+
+      // Legitimate self-anonymization succeeds across all 5 shared collections
+      await assertSucceeds(
+        aliceDb.collection('applications').doc('job_bob_alice_uid').update({
+          applicantName: REDACTED,
+          coverLetter: REDACTED_LETTER,
+          cvSummary: '',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(
+        aliceDb.collection('serviceRequests').doc('req_alice').update({
+          customerName: REDACTED,
+          commune: '',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(
+        aliceDb.collection('reviews').doc('req_alice_alice_uid').update({
+          authorName: REDACTED_REVIEW,
+        })
+      );
+      await assertSucceeds(
+        aliceDb.collection('conversations').doc('conv_alice_bob').update({
+          participantNames: [REDACTED, 'Bob Employer'],
+          unreadBy: ['bob_uid'],
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(
+        aliceDb.collection('conversations').doc('conv_alice_bob').collection('messages').doc('msg_alice_1').update({
+          senderName: REDACTED,
+        })
+      );
+    });
+  });
+
+  describe('Phase G: Server-only collections, auditLogs immutability & reports RBAC', () => {
+    it('Phase G: locks down accountDeletionJobs, accountDeletionLocks, auditLogs immutability, and blocks non-admin report tampering', async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await seedUserDoc(db, 'reporter_uid', { displayName: 'Reporter Karim' });
+        await seedUserDoc(db, 'other_user_uid', { displayName: 'Other User' });
+        await db.collection('accountDeletionJobs').doc('job_locked_1').set({
+          deletionId: 'job_locked_1',
+          uid: 'reporter_uid',
+          stage: 'completed',
+        });
+        await db.collection('accountDeletionLocks').doc('reporter_uid').set({
+          uid: 'reporter_uid',
+          ownerToken: 'srv_lock',
+        });
+        await db.collection('reports').doc('rep_other_1').set({
+          reporterId: 'other_user_uid',
+          targetType: 'job',
+          targetId: 'job_123',
+          reason: 'fraud',
+          details: 'Requested advance payment via CCP before interview.',
+          status: 'open',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection('auditLogs').doc('audit_immutable_1').set({
+          adminId: 'boot_admin_uid',
+          adminEmail: BOOTSTRAPPED_ADMIN_EMAIL,
+          action: 'hide_job',
+          targetType: 'job',
+          targetId: 'job_123',
+          reason: 'Verified scam listing',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      const reporterDb = testEnv
+        .authenticatedContext('reporter_uid', { email: 'reporter@example.dz', email_verified: true })
+        .firestore();
+      const adminDb = testEnv
+        .authenticatedContext('boot_admin_uid', { email: BOOTSTRAPPED_ADMIN_EMAIL, email_verified: true })
+        .firestore();
+
+      // Even authenticated owner OR bootstrapped admin cannot read/write server-only deletion state/locks
+      await assertFails(reporterDb.collection('accountDeletionJobs').doc('job_locked_1').get());
+      await assertFails(
+        reporterDb.collection('accountDeletionJobs').doc('spoof_job').set({
+          deletionId: 'spoof_job',
+          uid: 'reporter_uid',
+          stage: 'completed',
+        })
+      );
+      await assertFails(adminDb.collection('accountDeletionJobs').doc('job_locked_1').get());
+      await assertFails(adminDb.collection('accountDeletionJobs').doc('job_locked_1').delete());
+      await assertFails(reporterDb.collection('accountDeletionLocks').doc('reporter_uid').get());
+      await assertFails(adminDb.collection('accountDeletionLocks').doc('reporter_uid').delete());
+
+      // Reporter can create & read own report, but cannot read another user's report, update status, or delete any report
+      await assertSucceeds(
+        reporterDb.collection('reports').doc('rep_own_1').set({
+          reporterId: 'reporter_uid',
+          targetType: 'service',
+          targetId: 'svc_99',
+          reason: 'misleading',
+          details: 'Advertised price does not match requested service quote.',
+          status: 'open',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(reporterDb.collection('reports').doc('rep_own_1').get());
+      await assertFails(reporterDb.collection('reports').doc('rep_other_1').get());
+      await assertFails(
+        reporterDb.collection('reports').doc('rep_own_1').update({
+          status: 'resolved',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertFails(reporterDb.collection('reports').doc('rep_own_1').delete());
+
+      // Admin can resolve & delete reports, but cannot mutate or delete immutable auditLogs
+      await assertSucceeds(
+        adminDb.collection('reports').doc('rep_own_1').update({
+          status: 'resolved',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(adminDb.collection('reports').doc('rep_own_1').delete());
+      await assertFails(
+        adminDb.collection('auditLogs').doc('audit_immutable_1').update({
+          reason: 'Tampered audit reason',
+        })
+      );
+      await assertFails(adminDb.collection('auditLogs').doc('audit_immutable_1').delete());
+    });
   });
 });
+

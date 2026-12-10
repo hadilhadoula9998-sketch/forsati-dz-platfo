@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Code2, Database, Search, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Code2, Database, ExternalLink, MessageCircle, Search, ShieldAlert } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALGERIA_WILAYAS, SERVICE_CATEGORIES, formatDzd, getWilayaLabel } from '../data/algeria';
 import { TRANSLATIONS } from '../data/i18n';
@@ -10,7 +10,7 @@ interface HomeViewProps {
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({ onQuickSearch }) => {
-  const { lang, setActiveTab, jobs, services, user, publicUser, refreshMarketplace } = useApp();
+  const { lang, setActiveTab, jobs, services, user, isAdmin, publicUser, refreshMarketplace } = useApp();
   const t = TRANSLATIONS[lang];
   const [searchText, setSearchText] = useState('');
   const [wilayaCode, setWilayaCode] = useState('');
@@ -337,17 +337,19 @@ export const HomeView: React.FC<HomeViewProps> = ({ onQuickSearch }) => {
                   >
                     {t.actions.postJob}
                   </button>
-                  <button
-                    type="button"
-                    disabled={seeding}
-                    onClick={handleSeedFixtures}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
-                  >
-                    <Database className="w-3.5 h-3.5" />
-                    {seeding
-                      ? (lang === 'ar' ? 'جاري التحميل...' : 'Chargement...')
-                      : (lang === 'ar' ? 'تحميل نماذج تجريبية للاختبار' : 'Charger des modèles de test')}
-                  </button>
+                  {(import.meta.env.DEV || isAdmin) && (
+                    <button
+                      type="button"
+                      disabled={seeding}
+                      onClick={handleSeedFixtures}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      {seeding
+                        ? (lang === 'ar' ? 'جاري التحميل...' : 'Chargement...')
+                        : (lang === 'ar' ? 'تحميل نماذج تجريبية للاختبار' : 'Charger des modèles de test')}
+                    </button>
+                  )}
                 </div>
                 {seedFeedback && <p className="text-xs text-teal-700 font-medium">{seedFeedback}</p>}
               </div>
@@ -429,27 +431,53 @@ export const HomeView: React.FC<HomeViewProps> = ({ onQuickSearch }) => {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <Code2 className="w-5 h-5 text-teal-600 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-teal-700">
+                {t.developerInfo.title}
+              </p>
               <h4 className="text-sm font-bold text-slate-900">
-                {lang === 'ar' ? 'رمزي بوزيد — مؤسس ومطور منصة فرصتي DZ' : 'Ramzi Bouzid — Fondateur et développeur de FORSATI DZ'}
+                {t.developerInfo.name} ({t.developerInfo.nameLatin}) — {t.developerInfo.role}
               </h4>
               <p className="text-xs text-slate-600">
                 {lang === 'ar'
-                  ? 'اطلع على صفحة المطور، المؤهل الأكاديمي، المهارات، وقنوات التواصل الرسمية.'
-                  : 'Consultez la page développeur, le parcours académique, les compétences et les contacts officiels.'}
+                  ? 'قنوات التواصل الرسمية المباشرة مع المطوّر، المؤهل الأكاديمي والملف الكامل.'
+                  : 'Contacts officiels directs avec le développeur, parcours académique et fiche complète.'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('developer')}
-            className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:border-teal-600 hover:text-teal-700 transition-colors whitespace-nowrap"
-          >
-            {lang === 'ar' ? 'صفحة المطور' : 'Page développeur'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href="https://wa.me/213656948372"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${t.developerInfo.whatsappCta} (+213656948372)`}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-lg border border-teal-200 bg-teal-50/70 text-teal-800 text-xs font-semibold hover:bg-teal-100/80 transition-colors whitespace-nowrap"
+            >
+              <MessageCircle className="w-4 h-4 text-teal-700 shrink-0" />
+              <span>{t.developerInfo.whatsappCta}</span>
+              <span className="font-mono-tabular" dir="ltr">+213656948372</span>
+            </a>
+            <a
+              href="https://www.facebook.com/share/1Gv79keEoU/?mibextid=wwXIfr"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={t.developerInfo.facebookCta}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:border-teal-600 hover:text-teal-700 transition-colors whitespace-nowrap"
+            >
+              <ExternalLink className="w-4 h-4 text-teal-600 shrink-0" />
+              <span>{t.developerInfo.facebookCta}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setActiveTab('developer')}
+              className="px-4 py-2.5 min-h-[44px] rounded-lg border border-slate-300 bg-slate-50 text-slate-800 text-xs font-semibold hover:border-teal-600 hover:text-teal-700 transition-colors whitespace-nowrap"
+            >
+              {t.developerInfo.openPage}
+            </button>
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-5 flex items-start gap-3">

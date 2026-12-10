@@ -32,7 +32,10 @@ export type ActiveTab =
   | 'auth'
   | 'eligibility'
   | 'developer'
-  | 'release';
+  | 'release'
+  | 'privacy'
+  | 'terms'
+  | 'support';
 
 interface AppContextValue {
   lang: Lang;

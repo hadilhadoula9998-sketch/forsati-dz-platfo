@@ -10,12 +10,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
+  writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { getBlob, ref, uploadBytes } from 'firebase/storage';
-import { auth, db, storage, OperationType, handleFirestoreError } from './firebase';
+import { deleteObject, getBlob, ref, uploadBytes } from 'firebase/storage';
+import { auth, db, storage, signOut, OperationType, handleFirestoreError } from './firebase';
 import { CVValidationError, validateCVFile, type CVValidationErrorCode } from './fileValidation';
 import type { FraudCheckResult } from './matching';
 import type {
@@ -315,6 +319,78 @@ export async function uploadUserCV(
   };
 }
 
+export interface ReplaceUserCVDeps {
+  uploadCV?: (
+    uid: string,
+    file: File
+  ) => Promise<{ fileName: string; storagePath: string; sha256: string }>;
+  updatePrivateCvDoc?: (
+    uid: string,
+    payload: { cvFileName: string; cvStoragePath: string; cvSha256: string }
+  ) => Promise<void>;
+  deleteStoragePath?: (path: string) => Promise<void>;
+}
+
+/**
+ * Uploads a new CV, commits the new metadata to Firestore private/info, and ONLY THEN
+ * removes the previous Storage object so a failed upload or Firestore write never
+ * leaves the user without an active CV.
+ */
+export async function replaceUserCV(
+  input: {
+    uid: string;
+    file: File;
+    previousStoragePath?: string;
+  },
+  deps: ReplaceUserCVDeps = {}
+): Promise<{ fileName: string; storagePath: string; sha256: string; oldCvDeleted: boolean }> {
+  const uploadFn = deps.uploadCV ?? uploadUserCV;
+  const uploaded = await uploadFn(input.uid, input.file);
+
+  const updateFn =
+    deps.updatePrivateCvDoc ??
+    (async (uid: string, payload: { cvFileName: string; cvStoragePath: string; cvSha256: string }) => {
+      await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
+        cvFileName: payload.cvFileName.slice(0, 160),
+        cvStoragePath: payload.cvStoragePath.slice(0, 300),
+        cvSha256: payload.cvSha256.slice(0, 64),
+        cvUrl: '',
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+  await updateFn(input.uid, {
+    cvFileName: uploaded.fileName,
+    cvStoragePath: uploaded.storagePath,
+    cvSha256: uploaded.sha256,
+  });
+
+  let oldCvDeleted = false;
+  const prevPath = (input.previousStoragePath || '').trim();
+  if (
+    prevPath &&
+    prevPath !== uploaded.storagePath &&
+    prevPath.startsWith(`cvs/${input.uid}/`)
+  ) {
+    const deleteFn =
+      deps.deleteStoragePath ?? (async (targetPath: string) => deleteObject(ref(storage, targetPath)));
+    try {
+      await deleteFn(prevPath);
+      oldCvDeleted = true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'storage/object-not-found') {
+        oldCvDeleted = false;
+      }
+    }
+  }
+
+  return {
+    ...uploaded,
+    oldCvDeleted,
+  };
+}
+
 export async function downloadUserCVBlob(storagePath: string): Promise<Blob> {
   if (!storagePath || !storagePath.startsWith('cvs/')) {
     throw new Error('INVALID_CV_PATH');
@@ -331,9 +407,17 @@ export async function runServerFraudCheck(input: {
   salaryMaxDzd?: number;
   priceDzd?: number;
 }): Promise<FraudCheckResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('AUTH_VERIFICATION_REQUIRED');
+  }
+  const idToken = await currentUser.getIdToken();
   const res = await fetch('/api/fraud-check', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
     body: JSON.stringify(input),
   });
   if (!res.ok) {
@@ -515,6 +599,7 @@ export async function submitJobApplication(input: {
       recipientId: input.job.employerId,
       senderId: input.applicantId,
       type: 'application',
+      contextId: appId,
       titleAr: `طلب توظيف جديد: ${input.job.title}`,
       titleFr: `Nouvelle candidature : ${input.job.title}`,
       bodyAr: `تقدم ${input.applicantName} بطلب لهذه الوظيفة.`,
@@ -562,6 +647,7 @@ export async function updateApplicationStatus(
       recipientId: application.applicantId,
       senderId: employerId,
       type: 'application',
+      contextId: application.id,
       titleAr: `تحديث حالة الطلب: ${application.jobTitle}`,
       titleFr: `Mise à jour candidature : ${application.jobTitle}`,
       bodyAr: `تم تحديث حالة طلبك إلى: ${status}`,
@@ -659,6 +745,7 @@ export async function createServiceRequest(input: {
       recipientId: input.service.providerId,
       senderId: input.customerId,
       type: 'service_request',
+      contextId: id,
       titleAr: `طلب خدمة جديد: ${input.service.title}`,
       titleFr: `Nouvelle demande : ${input.service.title}`,
       bodyAr: `طلب ${input.customerName} خدمتك في الولاية ${input.wilayaCode}.`,
@@ -704,6 +791,7 @@ export async function updateServiceRequestStatus(
       recipientId,
       senderId: actorId,
       type: 'service_request',
+      contextId: reqItem.id,
       titleAr: `تحديث طلب خدمة: ${reqItem.serviceTitle}`,
       titleFr: `Statut demande : ${reqItem.serviceTitle}`,
       bodyAr: `أصبحت حالة الطلب: ${status}`,
@@ -897,6 +985,7 @@ export async function sendMessage(input: {
         recipientId: otherUid,
         senderId: input.senderId,
         type: 'message',
+        contextId: input.conversation.id,
         titleAr: `رسالة جديدة من ${input.senderName}`,
         titleFr: `Nouveau message de ${input.senderName}`,
         bodyAr: cleanBody.slice(0, 140),
@@ -925,6 +1014,7 @@ export async function createNotification(input: {
   recipientId: string;
   senderId: string;
   type: 'application' | 'service_request' | 'message' | 'moderation' | 'system';
+  contextId?: string;
   titleAr: string;
   titleFr: string;
   bodyAr: string;
@@ -933,7 +1023,7 @@ export async function createNotification(input: {
 }): Promise<void> {
   const id = makeSafeId('ntf');
   try {
-    await setDoc(doc(db, 'notifications', id), {
+    const payload: Record<string, unknown> = {
       recipientId: input.recipientId,
       senderId: input.senderId,
       type: input.type,
@@ -944,7 +1034,11 @@ export async function createNotification(input: {
       linkTab: (input.linkTab || 'dashboard').slice(0, 40),
       read: false,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (input.contextId) {
+      payload.contextId = input.contextId.slice(0, 128);
+    }
+    await setDoc(doc(db, 'notifications', id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `notifications/${id}`);
   }
@@ -1200,3 +1294,510 @@ export async function seedTestFixtures(uid: string, displayName: string): Promis
     portfolioCaptions: ['هوية بصرية لمتجر محلي', 'دليل استخدام العلامة'],
   });
 }
+
+// ==================== SELF-SERVICE ACCOUNT DELETION & DATA CLEANUP ====================
+export const REDACTED_ACCOUNT_NAME = 'حساب محذوف / Compte supprimé';
+export const REDACTED_REVIEW_AUTHOR = 'مستخدم محذوف / Utilisateur supprimé';
+export const REDACTED_COVER_LETTER = '[تم حذف المحتوى بعد إغلاق الحساب / Contenu supprimé]';
+
+const DELETE_BATCH_SIZE = 200;
+const MAX_BATCH_ITERATIONS = 250;
+
+export interface DeletableDocRecord {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export interface DeleteQueryDocsDeps<TDoc extends DeletableDocRecord = DeletableDocRecord> {
+  fetchPage?: (maxResults: number) => Promise<TDoc[]>;
+  deleteBatch?: (docs: TDoc[]) => Promise<void>;
+  sleepMs?: (ms: number) => Promise<void>;
+}
+
+function isNonRetryableDeleteError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : '';
+  return code === 'permission-denied' || msg.startsWith('CROSS_USER_DELETE_GUARD');
+}
+
+export async function deleteAllUserQueryDocs<TDoc extends DeletableDocRecord>(
+  collectionName: string,
+  field: string,
+  uid: string,
+  deps: DeleteQueryDocsDeps<TDoc> = {}
+): Promise<{ deletedCount: number }> {
+  const fetchPage =
+    deps.fetchPage ??
+    (async (maxResults: number) => {
+      const snap = await getDocs(
+        query(collection(db, collectionName), where(field, '==', uid), limit(maxResults))
+      );
+      return snap.docs.map(
+        (d) =>
+          ({
+            id: d.id,
+            data: d.data() as Record<string, unknown>,
+            _ref: d.ref,
+          }) as unknown as TDoc
+      );
+    });
+
+  const commitDeleteBatch =
+    deps.deleteBatch ??
+    (async (docs: TDoc[]) => {
+      const batch = writeBatch(db);
+      for (const item of docs) {
+        const refTarget = (item as unknown as { _ref: ReturnType<typeof doc> })._ref;
+        batch.delete(refTarget);
+      }
+      await batch.commit();
+    });
+
+  const sleep = deps.sleepMs ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  let deletedCount = 0;
+  for (let iter = 0; iter < MAX_BATCH_ITERATIONS; iter += 1) {
+    const page = await fetchPage(DELETE_BATCH_SIZE);
+    if (page.length === 0) {
+      break;
+    }
+
+    for (const item of page) {
+      if (item.data?.[field] !== uid) {
+        throw new Error(`CROSS_USER_DELETE_GUARD:${collectionName}:${item.id}`);
+      }
+    }
+
+    let attempt = 0;
+    while (true) {
+      try {
+        await commitDeleteBatch(page);
+        break;
+      } catch (err) {
+        if (isNonRetryableDeleteError(err) || attempt >= 2) {
+          throw err;
+        }
+        attempt += 1;
+        await sleep(150 * attempt);
+      }
+    }
+
+    deletedCount += page.length;
+  }
+
+  const remaining = await fetchPage(1);
+  if (remaining.length > 0) {
+    throw new Error(`USER_DOCS_REMAINING:${collectionName}`);
+  }
+
+  return { deletedCount };
+}
+
+export interface AnonymizationSummary {
+  applicationsUpdated: number;
+  serviceRequestsUpdated: number;
+  reviewsUpdated: number;
+  conversationsUpdated: number;
+  messagesUpdated: number;
+}
+
+export interface CursorCollectionDoc {
+  id: string;
+  data: Record<string, unknown>;
+  ref: unknown;
+}
+
+export interface CursorCollectionAdapter {
+  fetchPage: (
+    cursor: unknown,
+    maxResults: number
+  ) => Promise<{ docs: CursorCollectionDoc[]; nextCursor: unknown }>;
+  commitUpdates: (updates: Array<{ ref: unknown; patch: Record<string, unknown> }>) => Promise<void>;
+}
+
+export interface AnonymizeSharedRecordsDeps {
+  applications?: CursorCollectionAdapter;
+  serviceRequests?: CursorCollectionAdapter;
+  reviews?: CursorCollectionAdapter;
+  conversations?: CursorCollectionAdapter;
+  messagesForConversation?: (convId: string) => CursorCollectionAdapter;
+  nowValue?: () => unknown;
+}
+
+function createFirestoreCursorAdapter(
+  buildQuery: (cursor: QueryDocumentSnapshot<DocumentData> | null, maxResults: number) => ReturnType<typeof query>
+): CursorCollectionAdapter {
+  return {
+    async fetchPage(cursor, maxResults) {
+      const snap = await getDocs(buildQuery((cursor as QueryDocumentSnapshot<DocumentData> | null) ?? null, maxResults));
+      const docs = snap.docs.map((d) => ({
+        id: d.id,
+        data: d.data() as Record<string, unknown>,
+        ref: d.ref,
+      }));
+      return {
+        docs,
+        nextCursor: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+      };
+    },
+    async commitUpdates(updates) {
+      if (updates.length === 0) return;
+      const batch = writeBatch(db);
+      for (const item of updates) {
+        batch.update(item.ref as ReturnType<typeof doc>, item.patch);
+      }
+      await batch.commit();
+    },
+  };
+}
+
+async function runCursorAnonymization(
+  adapter: CursorCollectionAdapter,
+  buildPatch: (docItem: CursorCollectionDoc) => Record<string, unknown> | null
+): Promise<number> {
+  let updated = 0;
+  let cursor: unknown = null;
+
+  for (let iter = 0; iter < MAX_BATCH_ITERATIONS; iter += 1) {
+    const { docs, nextCursor } = await adapter.fetchPage(cursor, DELETE_BATCH_SIZE);
+    if (docs.length === 0) break;
+
+    const batchUpdates: Array<{ ref: unknown; patch: Record<string, unknown> }> = [];
+    for (const item of docs) {
+      const patch = buildPatch(item);
+      if (patch) {
+        batchUpdates.push({ ref: item.ref, patch });
+      }
+    }
+
+    if (batchUpdates.length > 0) {
+      await adapter.commitUpdates(batchUpdates);
+      updated += batchUpdates.length;
+    }
+
+    if (docs.length < DELETE_BATCH_SIZE || nextCursor === null || nextCursor === undefined) {
+      break;
+    }
+    cursor = nextCursor;
+  }
+
+  return updated;
+}
+
+export async function anonymizeSharedUserRecords(
+  uid: string,
+  deps: AnonymizeSharedRecordsDeps = {}
+): Promise<AnonymizationSummary> {
+  const nowStamp = deps.nowValue ?? (() => serverTimestamp());
+
+  const appsAdapter =
+    deps.applications ??
+    createFirestoreCursorAdapter((cursor, maxResults) =>
+      cursor
+        ? query(
+            collection(db, 'applications'),
+            where('applicantId', '==', uid),
+            startAfter(cursor),
+            limit(maxResults)
+          )
+        : query(collection(db, 'applications'), where('applicantId', '==', uid), limit(maxResults))
+    );
+
+  const applicationsUpdated = await runCursorAnonymization(appsAdapter, ({ data }) => {
+    if (data.applicantId !== uid) return null;
+    if (
+      data.applicantName === REDACTED_ACCOUNT_NAME &&
+      data.coverLetter === REDACTED_COVER_LETTER &&
+      (data.cvSummary || '') === ''
+    ) {
+      return null;
+    }
+    return {
+      applicantName: REDACTED_ACCOUNT_NAME,
+      coverLetter: REDACTED_COVER_LETTER,
+      cvSummary: '',
+      updatedAt: nowStamp(),
+    };
+  });
+
+  const requestsAdapter =
+    deps.serviceRequests ??
+    createFirestoreCursorAdapter((cursor, maxResults) =>
+      cursor
+        ? query(
+            collection(db, 'serviceRequests'),
+            where('customerId', '==', uid),
+            startAfter(cursor),
+            limit(maxResults)
+          )
+        : query(collection(db, 'serviceRequests'), where('customerId', '==', uid), limit(maxResults))
+    );
+
+  const serviceRequestsUpdated = await runCursorAnonymization(requestsAdapter, ({ data }) => {
+    if (data.customerId !== uid) return null;
+    if (data.customerName === REDACTED_ACCOUNT_NAME && (data.commune || '') === '') {
+      return null;
+    }
+    return {
+      customerName: REDACTED_ACCOUNT_NAME,
+      commune: '',
+      updatedAt: nowStamp(),
+    };
+  });
+
+  const reviewsAdapter =
+    deps.reviews ??
+    createFirestoreCursorAdapter((cursor, maxResults) =>
+      cursor
+        ? query(collection(db, 'reviews'), where('authorId', '==', uid), startAfter(cursor), limit(maxResults))
+        : query(collection(db, 'reviews'), where('authorId', '==', uid), limit(maxResults))
+    );
+
+  const reviewsUpdated = await runCursorAnonymization(reviewsAdapter, ({ data }) => {
+    if (data.authorId !== uid || data.authorName === REDACTED_REVIEW_AUTHOR) {
+      return null;
+    }
+    return {
+      authorName: REDACTED_REVIEW_AUTHOR,
+    };
+  });
+
+  const conversationsAdapter =
+    deps.conversations ??
+    createFirestoreCursorAdapter((cursor, maxResults) =>
+      cursor
+        ? query(
+            collection(db, 'conversations'),
+            where('participantIds', 'array-contains', uid),
+            startAfter(cursor),
+            limit(maxResults)
+          )
+        : query(
+            collection(db, 'conversations'),
+            where('participantIds', 'array-contains', uid),
+            limit(maxResults)
+          )
+    );
+
+  const convIds: string[] = [];
+  const conversationsUpdated = await runCursorAnonymization(conversationsAdapter, ({ id, data }) => {
+    convIds.push(id);
+    const participantIds = Array.isArray(data.participantIds) ? (data.participantIds as string[]) : [];
+    const participantNames = Array.isArray(data.participantNames)
+      ? [...(data.participantNames as string[])]
+      : [];
+    const ownIndex = participantIds.indexOf(uid);
+    if (ownIndex < 0 || ownIndex > 1 || participantNames.length !== 2) {
+      return null;
+    }
+    const unreadBy = Array.isArray(data.unreadBy) ? (data.unreadBy as string[]) : [];
+    const nextUnread = unreadBy.filter((x) => x !== uid);
+    if (participantNames[ownIndex] === REDACTED_ACCOUNT_NAME && nextUnread.length === unreadBy.length) {
+      return null;
+    }
+    participantNames[ownIndex] = REDACTED_ACCOUNT_NAME;
+    return {
+      participantNames,
+      unreadBy: nextUnread,
+      updatedAt: nowStamp(),
+    };
+  });
+
+  let messagesUpdated = 0;
+  for (const convId of convIds) {
+    const msgsAdapter =
+      deps.messagesForConversation?.(convId) ??
+      createFirestoreCursorAdapter((cursor, maxResults) => {
+        const msgCol = collection(db, 'conversations', convId, 'messages');
+        return cursor
+          ? query(msgCol, where('senderId', '==', uid), startAfter(cursor), limit(maxResults))
+          : query(msgCol, where('senderId', '==', uid), limit(maxResults));
+      });
+
+    messagesUpdated += await runCursorAnonymization(msgsAdapter, ({ data }) => {
+      if (data.senderId !== uid || data.senderName === REDACTED_ACCOUNT_NAME) {
+        return null;
+      }
+      return {
+        senderName: REDACTED_ACCOUNT_NAME,
+      };
+    });
+  }
+
+  return {
+    applicationsUpdated,
+    serviceRequestsUpdated,
+    reviewsUpdated,
+    conversationsUpdated,
+    messagesUpdated,
+  };
+}
+
+export type AccountDeletionClientStage =
+  | 'preflight_storage'
+  | 'firestore_cleaning'
+  | 'auth_deleting'
+  | 'completed';
+
+export interface DeleteAccountDeps {
+  getSession?: () => Promise<{
+    uid: string;
+    emailVerified: boolean;
+    token: string;
+    authTimeMs: number;
+  }>;
+  fetchImpl?: typeof fetch;
+  deleteClientCv?: (storagePath: string) => Promise<void>;
+  deleteOwnedCollections?: (uid: string) => Promise<void>;
+  anonymizeShared?: (uid: string) => Promise<AnonymizationSummary>;
+  deletePrimaryDocs?: (uid: string) => Promise<void>;
+  clearLocalSessionAndSignOut?: () => Promise<void>;
+  onStageChange?: (stage: AccountDeletionClientStage) => void;
+}
+
+export async function deleteAccountAndPersonalData(
+  uid: string,
+  cvStoragePath?: string,
+  deps: DeleteAccountDeps = {}
+): Promise<{ deletionId?: string; stage: 'completed' }> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const session = deps.getSession
+    ? await deps.getSession()
+    : await (async () => {
+        const currentUser = auth.currentUser;
+        if (!currentUser || currentUser.uid !== uid || !currentUser.emailVerified) {
+          throw new Error('AUTH_VERIFICATION_REQUIRED');
+        }
+        const tokenResult = await currentUser.getIdTokenResult(true);
+        const authTimeMs = Date.parse(tokenResult.authTime || '');
+        return {
+          uid: currentUser.uid,
+          emailVerified: currentUser.emailVerified,
+          token: tokenResult.token,
+          authTimeMs,
+        };
+      })();
+
+  if (!session.uid || session.uid !== uid || !session.emailVerified) {
+    throw new Error('AUTH_VERIFICATION_REQUIRED');
+  }
+
+  // Enforce fresh authentication before modifying any user data or triggering deletion
+  if (!Number.isFinite(session.authTimeMs) || Date.now() - session.authTimeMs > 14 * 60 * 1000) {
+    throw new Error('REAUTH_REQUIRED');
+  }
+
+  // Stage 1: Server preflight verifies JWT auth_time, UID, AND cleans/verifies cvs/{uid}/ Storage objects
+  deps.onStageChange?.('preflight_storage');
+  const preflightRes = await fetchImpl('/api/account/delete/preflight', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.token}`,
+    },
+    body: JSON.stringify({ confirm: 'DELETE' }),
+  });
+  if (!preflightRes.ok) {
+    const errBody = (await preflightRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `ACCOUNT_DELETE_PREFLIGHT_FAILED:${preflightRes.status}`);
+  }
+
+  const preflightData = (await preflightRes.json().catch(() => ({}))) as {
+    deletionId?: string;
+    storageVerifiedBy?: 'server' | 'client_fallback_non_prod';
+  };
+  const deletionId = preflightData.deletionId;
+
+  // Stage 2: Clean Firestore records (and non-prod local fallback CV if server lacked Storage creds in dev)
+  deps.onStageChange?.('firestore_cleaning');
+  if (
+    preflightData.storageVerifiedBy === 'client_fallback_non_prod' &&
+    cvStoragePath &&
+    cvStoragePath.startsWith(`cvs/${uid}/`)
+  ) {
+    const deleteCvFn =
+      deps.deleteClientCv ?? (async (targetPath: string) => deleteObject(ref(storage, targetPath)));
+    try {
+      await deleteCvFn(cvStoragePath);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'storage/object-not-found') {
+        throw err;
+      }
+    }
+  }
+
+  if (deps.deleteOwnedCollections) {
+    await deps.deleteOwnedCollections(uid);
+  } else {
+    await Promise.all([
+      deleteAllUserQueryDocs('favorites', 'userId', uid),
+      deleteAllUserQueryDocs('notifications', 'recipientId', uid),
+      deleteAllUserQueryDocs('jobs', 'employerId', uid),
+      deleteAllUserQueryDocs('services', 'providerId', uid),
+      deleteAllUserQueryDocs('companies', 'ownerId', uid),
+    ]);
+  }
+
+  // Anonymize shared PII fields BEFORE removing users/{uid} (required by isEligibleUser() rules)
+  if (deps.anonymizeShared) {
+    await deps.anonymizeShared(uid);
+  } else {
+    await anonymizeSharedUserRecords(uid);
+  }
+
+  // Delete profile, private PII document, and public users/{uid} record LAST among Firestore docs
+  if (deps.deletePrimaryDocs) {
+    await deps.deletePrimaryDocs(uid);
+  } else {
+    for (const refTarget of [
+      doc(db, 'profiles', uid),
+      doc(db, 'users', uid, 'private', 'info'),
+      doc(db, 'users', uid),
+    ]) {
+      try {
+        await deleteDoc(refTarget);
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code !== 'not-found') {
+          throw err;
+        }
+      }
+    }
+  }
+
+  // Stage 3 (STRICTLY FINAL): Verify Storage + Firestore cleanup server-side and delete Firebase Auth LAST
+  deps.onStageChange?.('auth_deleting');
+  const res = await fetchImpl('/api/account/delete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.token}`,
+    },
+    body: JSON.stringify({
+      confirm: 'DELETE',
+      deletionId,
+    }),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `ACCOUNT_DELETE_FAILED:${res.status}`);
+  }
+
+  deps.onStageChange?.('completed');
+
+  if (deps.clearLocalSessionAndSignOut) {
+    await deps.clearLocalSessionAndSignOut();
+  } else {
+    try {
+      sessionStorage.removeItem('forsati_onboarding_draft');
+      await signOut(auth);
+    } catch {
+      // Session is already terminated once the Auth user is deleted
+    }
+  }
+
+  return { deletionId, stage: 'completed' };
+}
+

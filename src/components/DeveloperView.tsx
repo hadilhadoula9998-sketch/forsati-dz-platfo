@@ -12,7 +12,7 @@ import { TRANSLATIONS } from '../data/i18n';
 
 const DEVELOPER_COPY = {
   ar: {
-    kicker: 'الملف الرسمي للمطور والمؤسس',
+    kicker: 'معلومات المطوّر — الملف الرسمي',
     name: 'رمزي بوزيد',
     nameLatin: 'Ramzi Bouzid',
     role: 'مؤسس ومطور منصة فرصتي DZ',
@@ -23,7 +23,7 @@ const DEVELOPER_COPY = {
       skills: 'المهارات والتخصصات الإبداعية والرقمية',
       certificates: 'الشهادات المعتمدة',
       interests: 'الاهتمامات الفنية',
-      contact: 'قنوات التواصل الرسمية',
+      contact: 'معلومات المطوّر وقنوات التواصل',
     },
     academicDegree: 'ماستر في علوم الإعلام والاتصال — تخصص اتصال وعلاقات عامة',
     academicYear: '2026',
@@ -40,12 +40,12 @@ const DEVELOPER_COPY = {
       'مساعدة المبيعات الصيدلانية',
     ],
     interests: ['التمثيل المسرحي والتلفزيوني'],
-    whatsappLabel: 'واتساب المباشر',
-    facebookLabel: 'الصفحة الرسمية على فيسبوك',
+    whatsappLabel: 'تواصل عبر واتساب',
+    facebookLabel: 'حساب المطوّر على فيسبوك',
     backHome: 'العودة إلى الرئيسية',
   },
   fr: {
-    kicker: 'Profil officiel du fondateur & développeur',
+    kicker: 'Informations du développeur — Profil officiel',
     name: 'Ramzi Bouzid',
     nameLatin: 'رمزي بوزيد',
     role: 'Fondateur et développeur de FORSATI DZ',
@@ -56,7 +56,7 @@ const DEVELOPER_COPY = {
       skills: 'Compétences créatives et numériques',
       certificates: 'Certificats',
       interests: 'Centres d\'intérêt artistiques',
-      contact: 'Canaux de contact officiels',
+      contact: 'Informations du développeur & Contact',
     },
     academicDegree: 'Master en Sciences de l\'Information et de la Communication — Communication et Relations Publiques',
     academicYear: '2026',
@@ -73,8 +73,8 @@ const DEVELOPER_COPY = {
       'Assistance aux ventes pharmaceutiques',
     ],
     interests: ['Théâtre et jeu télévisé'],
-    whatsappLabel: 'WhatsApp direct',
-    facebookLabel: 'Profil Facebook officiel',
+    whatsappLabel: 'Contacter via WhatsApp',
+    facebookLabel: 'Profil Facebook du développeur',
     backHome: 'Retour à l\'accueil',
   },
 } as const;
@@ -186,10 +186,11 @@ export const DeveloperView: React.FC = () => {
                 href="https://wa.me/213656948372"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40 transition-colors"
+                aria-label={`${copy.whatsappLabel} (+213656948372)`}
+                className="flex items-center justify-between gap-3 px-4 py-3 min-h-[44px] rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40 transition-colors"
               >
                 <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-slate-900">
-                  <MessageCircle className="w-4 h-4 text-teal-600" />
+                  <MessageCircle className="w-4 h-4 text-teal-600 shrink-0" />
                   {copy.whatsappLabel}
                 </span>
                 <span className="text-xs font-mono-tabular text-teal-700" dir="ltr">
@@ -198,13 +199,14 @@ export const DeveloperView: React.FC = () => {
               </a>
 
               <a
-                href="https://www.facebook.com/share/1AFhUuD8hc/?mibextid=wwXIfr"
+                href="https://www.facebook.com/share/1Gv79keEoU/?mibextid=wwXIfr"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40 transition-colors"
+                aria-label={copy.facebookLabel}
+                className="flex items-center justify-between gap-3 px-4 py-3 min-h-[44px] rounded-xl border border-slate-200 hover:border-teal-600 hover:bg-teal-50/40 transition-colors"
               >
                 <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-slate-900">
-                  <ExternalLink className="w-4 h-4 text-teal-600" />
+                  <ExternalLink className="w-4 h-4 text-teal-600 shrink-0" />
                   {copy.facebookLabel}
                 </span>
                 <span className="text-xs text-teal-700 font-semibold">Facebook</span>

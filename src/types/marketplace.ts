@@ -225,6 +225,7 @@ export interface NotificationDoc {
   recipientId: string;
   senderId: string;
   type: 'application' | 'service_request' | 'message' | 'moderation' | 'system';
+  contextId?: string;
   titleAr: string;
   titleFr: string;
   bodyAr: string;

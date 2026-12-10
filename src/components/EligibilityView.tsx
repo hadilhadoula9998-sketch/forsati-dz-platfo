@@ -11,11 +11,30 @@ export const EligibilityView: React.FC = () => {
   const { lang, user, publicUser, refreshUserData, refreshFavorites, setActiveTab } = useApp();
   const t = TRANSLATIONS[lang];
 
+  const loadDraft = () => {
+    try {
+      const raw = sessionStorage.getItem('forsati_onboarding_draft');
+      if (!raw || !user?.uid) return null;
+      const parsed = JSON.parse(raw) as {
+        uid?: string;
+        displayName?: string;
+        wilayaCode?: string;
+        capabilities?: CapabilityRole[];
+      };
+      return parsed.uid === user.uid ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+  const draft = loadDraft();
+
   const [displayName, setDisplayName] = useState(
-    user?.displayName || user?.email?.split('@')[0] || ''
+    draft?.displayName || user?.displayName || user?.email?.split('@')[0] || ''
   );
-  const [wilayaCode, setWilayaCode] = useState('16');
-  const [selectedRoles, setSelectedRoles] = useState<CapabilityRole[]>(['job_seeker', 'customer']);
+  const [wilayaCode, setWilayaCode] = useState(draft?.wilayaCode || '16');
+  const [selectedRoles, setSelectedRoles] = useState<CapabilityRole[]>(
+    draft?.capabilities && draft.capabilities.length > 0 ? draft.capabilities : ['job_seeker', 'customer']
+  );
   const [isAdult, setIsAdult] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -127,6 +146,11 @@ export const EligibilityView: React.FC = () => {
         capabilities: selectedRoles,
         wilayaCode,
       });
+      try {
+        sessionStorage.removeItem('forsati_onboarding_draft');
+      } catch {
+        // Ignore storage errors
+      }
       await refreshUserData();
       await refreshFavorites();
       setActiveTab('dashboard');

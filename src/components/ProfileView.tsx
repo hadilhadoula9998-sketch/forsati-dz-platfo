@@ -1,13 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileUp, Lock, Save } from 'lucide-react';
+import { Download, FileUp, KeyRound, Lock, Save, ShieldAlert, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALGERIA_WILAYAS } from '../data/algeria';
 import { TRANSLATIONS } from '../data/i18n';
 import {
+  auth,
+  EmailAuthProvider,
+  googleProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+} from '../lib/firebase';
+import {
+  deleteAccountAndPersonalData,
   downloadUserCVBlob,
+  replaceUserCV,
   updateProfessionalProfile,
   updateUserAccount,
-  uploadUserCV,
+  type AccountDeletionClientStage,
 } from '../lib/marketplaceService';
 import { CVValidationError } from '../lib/fileValidation';
 import type {
@@ -50,6 +59,15 @@ export const ProfileView: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+
+  // Account deletion state
+  const [deleteAck, setDeleteAck] = useState(false);
+  const [deletePhrase, setDeletePhrase] = useState('');
+  const [needsReauth, setNeedsReauth] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deletingStage, setDeletingStage] = useState<AccountDeletionClientStage | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (publicUser) {
@@ -139,14 +157,20 @@ export const ProfileView: React.FC = () => {
     setUploading(true);
     setStatusMsg('');
     try {
-      const res = await uploadUserCV(user.uid, file);
+      const previousPath = cvStoragePath || privateInfo?.cvStoragePath || '';
+      const res = await replaceUserCV({
+        uid: user.uid,
+        file,
+        previousStoragePath: previousPath,
+      });
       setCvFileName(res.fileName);
       setCvStoragePath(res.storagePath);
       setCvSha256(res.sha256);
+      await refreshUserData();
       setStatusMsg(
         lang === 'ar'
-          ? 'تم التحقق من توقيع الملف على الخادم ورفع السيرة الذاتية بنجاح. اضغط حفظ لتثبيت التحديث.'
-          : 'Signature vérifiée côté serveur et CV téléversé. Enregistrez votre profil pour confirmer.'
+          ? 'تم التحقق من توقيع الملف، تحديث السيرة الذاتية في حسابك، وتنظيف الملف القديم بنجاح.'
+          : 'Signature vérifiée, CV mis à jour dans votre profil et ancien fichier nettoyé avec succès.'
       );
     } catch (err) {
       const code = err instanceof CVValidationError ? err.code : err instanceof Error ? err.message : '';
@@ -254,8 +278,148 @@ export const ProfileView: React.FC = () => {
     }
   };
 
+  const hasPasswordProvider = user.providerData.some((p) => p.providerId === 'password');
+
+  const formatDeletionError = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('DELETION_IN_PROGRESS')) {
+      return lang === 'ar'
+        ? 'توجد عملية حذف حساب قيد التنفيذ حالياً لهذا الحساب. يرجى الانتظار قليلاً ثم إعادة المحاولة عند الحاجة.'
+        : 'Une suppression est déjà en cours pour ce compte. Veuillez patienter un instant avant de réessayer.';
+    }
+    if (msg.includes('STORAGE_CLEANUP_FAILED')) {
+      return lang === 'ar'
+        ? 'تعذر تنظيف ملفات السيرة الذاتية من التخزين السحابي حالياً، لذلك أبقينا حسابك آمناً ونشطاً. يمكنك إعادة المحاولة لاحقاً.'
+        : 'Le nettoyage du CV sur le stockage a échoué ; votre compte reste actif par sécurité. Vous pouvez réessayer.';
+    }
+    if (
+      msg.includes('FIRESTORE_CLEANUP_FAILED') ||
+      msg.includes('FIRESTORE_DOCS_REMAINING') ||
+      msg.includes('FIRESTORE_OWNED_DOCS_REMAINING') ||
+      msg.includes('FIRESTORE_SHARED_PII_REMAINING') ||
+      msg.includes('USER_DOCS_REMAINING')
+    ) {
+      return lang === 'ar'
+        ? 'لم تكتمل إزالة جميع بيانات الحساب من قاعدة البيانات بعد، لذلك لم يتم حذف حساب الدخول. يمكنك إعادة المحاولة لإكمال التنظيف.'
+        : 'Le nettoyage de vos données en base est incomplet ; votre compte de connexion reste actif pour permettre une nouvelle tentative.';
+    }
+    if (msg.includes('AUTH_VERIFICATION_REQUIRED')) {
+      return lang === 'ar'
+        ? 'يرجى التأكد من تسجيل الدخول وتفعيل البريد الإلكتروني قبل حذف الحساب.'
+        : 'Veuillez vérifier votre connexion et votre adresse e-mail avant de supprimer le compte.';
+    }
+    return lang === 'ar'
+      ? 'تعذر إتمام حذف الحساب في هذه الخطوة وما زال حسابك نشطاً. يمكنك إعادة المحاولة.'
+      : 'La suppression du compte a été interrompue et votre compte reste actif. Veuillez réessayer.';
+  };
+
+  const handleDeleteError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('REAUTH_REQUIRED') || msg.includes('requires-recent-login')) {
+      setNeedsReauth(true);
+      setDeleteError(
+        lang === 'ar'
+          ? 'لأسباب أمنية، يرجى إعادة تأكيد هويتك الآن ثم الضغط على حذف الحساب.'
+          : 'Pour votre sécurité, ré-authentifiez-vous maintenant avant de confirmer la suppression.'
+      );
+      return;
+    }
+    setDeleteError(formatDeletionError(err));
+  };
+
+  const getDeletingStageLabel = (): string => {
+    if (deletingStage === 'preflight_storage') {
+      return lang === 'ar' ? 'جاري تنظيف ملفات السيرة الذاتية...' : 'Nettoyage du CV...';
+    }
+    if (deletingStage === 'firestore_cleaning') {
+      return lang === 'ar' ? 'جاري حذف وإخفاء بيانات الحساب...' : 'Suppression des données...';
+    }
+    if (deletingStage === 'auth_deleting') {
+      return lang === 'ar' ? 'جاري إنهاء وحذف حساب الدخول...' : 'Suppression du compte Auth...';
+    }
+    return lang === 'ar' ? 'جاري حذف الحساب...' : 'Suppression...';
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleteError('');
+    if (!deleteAck || deletePhrase.trim().toUpperCase() !== 'DELETE') {
+      setDeleteError(
+        lang === 'ar'
+          ? 'يرجى تأكيد الموافقة وكتابة كلمة DELETE قبل المتابعة.'
+          : 'Veuillez cocher la confirmation et saisir DELETE pour continuer.'
+      );
+      return;
+    }
+
+    setDeletingAccount(true);
+    setDeletingStage('preflight_storage');
+    try {
+      await deleteAccountAndPersonalData(user.uid, cvStoragePath || privateInfo?.cvStoragePath, {
+        onStageChange: setDeletingStage,
+      });
+      await refreshUserData();
+      setActiveTab('home');
+    } catch (err) {
+      handleDeleteError(err);
+    } finally {
+      setDeletingAccount(false);
+      setDeletingStage(null);
+    }
+  };
+
+  const handleGoogleReauthAndDelete = async () => {
+    setDeleteError('');
+    setDeletingAccount(true);
+    setDeletingStage('preflight_storage');
+    try {
+      const current = auth.currentUser;
+      if (!current) throw new Error('AUTH_REQUIRED');
+      await reauthenticateWithPopup(current, googleProvider);
+      setNeedsReauth(false);
+      await deleteAccountAndPersonalData(current.uid, cvStoragePath || privateInfo?.cvStoragePath, {
+        onStageChange: setDeletingStage,
+      });
+      await refreshUserData();
+      setActiveTab('home');
+    } catch (err) {
+      handleDeleteError(err);
+    } finally {
+      setDeletingAccount(false);
+      setDeletingStage(null);
+    }
+  };
+
+  const handlePasswordReauthAndDelete = async () => {
+    setDeleteError('');
+    if (!reauthPassword) {
+      setDeleteError(lang === 'ar' ? 'أدخل كلمة المرور الحالية لإعادة المصادقة.' : 'Saisissez votre mot de passe actuel.');
+      return;
+    }
+    setDeletingAccount(true);
+    setDeletingStage('preflight_storage');
+    try {
+      const current = auth.currentUser;
+      if (!current || !current.email) throw new Error('AUTH_REQUIRED');
+      const cred = EmailAuthProvider.credential(current.email, reauthPassword);
+      await reauthenticateWithCredential(current, cred);
+      setReauthPassword('');
+      setNeedsReauth(false);
+      await deleteAccountAndPersonalData(current.uid, cvStoragePath || privateInfo?.cvStoragePath, {
+        onStageChange: setDeletingStage,
+      });
+      await refreshUserData();
+      setActiveTab('home');
+    } catch (err) {
+      handleDeleteError(err);
+    } finally {
+      setDeletingAccount(false);
+      setDeletingStage(null);
+    }
+  };
+
   return (
-    <form onSubmit={handleSaveAll} className="max-w-5xl mx-auto px-4 sm:px-6 py-8 pb-24 space-y-6">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 pb-24 space-y-6">
+    <form onSubmit={handleSaveAll} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{t.nav.profile}</h1>
@@ -589,5 +753,121 @@ export const ProfileView: React.FC = () => {
         </div>
       </div>
     </form>
+
+      {/* Danger Zone: Self-Service Account & Data Deletion */}
+      <section className="bg-white border border-rose-200 rounded-2xl p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-rose-900">
+              {lang === 'ar' ? 'حذف الحساب والبيانات الشخصية نهائياً' : 'Suppression définitive du compte et des données'}
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {lang === 'ar'
+                ? 'سيتم حذف حساب Firebase Authentication، بيانات الاتصال الخاصة، الملف المهني، السيرة الذاتية من Storage، المفضلات، الإشعارات، وإعلاناتك الخاصة نهائياً، مع إخفاء هويتك (الاسم، الرسائل التعريفية، وموقع البلدية) في الطلبات والتقييمات والمحادثات المشتركة حمايةً لحقوق الأطراف الأخرى وفق '
+                : 'Supprime définitivement votre compte Firebase Auth, coordonnées privées (PII), profil professionnel, CV sur Storage, favoris, notifications et annonces publiées, et anonymise votre nom et contenu personnel dans les candidatures, avis et échanges partagés conformément à la '}
+              <button
+                type="button"
+                onClick={() => setActiveTab('privacy')}
+                className="font-semibold text-teal-700 hover:underline"
+              >
+                {t.nav.privacy}
+              </button>
+              .
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={deleteAck}
+            onChange={(e) => setDeleteAck(e.target.checked)}
+            className="mt-0.5 rounded border-slate-300 text-rose-600"
+          />
+          <span>
+            {lang === 'ar'
+              ? 'أفهم أن هذا الإجراء نهائي ولا يمكن التراجع عنه، وسيُحذف حسابي وملفي المهني وسيرتي الذاتية.'
+              : 'Je comprends que cette action est irréversible et supprimera mon compte, mon profil et mon CV.'}
+          </span>
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div className="sm:col-span-7">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {lang === 'ar' ? 'اكتب DELETE للتأكيد' : 'Saisissez DELETE pour confirmer'}
+            </label>
+            <input
+              type="text"
+              value={deletePhrase}
+              onChange={(e) => setDeletePhrase(e.target.value)}
+              placeholder="DELETE"
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 font-mono-tabular"
+            />
+          </div>
+          <div className="sm:col-span-5">
+            <button
+              type="button"
+              disabled={deletingAccount || !deleteAck || deletePhrase.trim().toUpperCase() !== 'DELETE'}
+              onClick={handleDeleteAccount}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              <Trash2 className="w-4 h-4" />
+              {deletingAccount
+                ? getDeletingStageLabel()
+                : (lang === 'ar' ? 'حذف حسابي نهائياً' : 'Supprimer mon compte')}
+            </button>
+          </div>
+        </div>
+
+        {needsReauth && (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
+            <p className="text-xs font-semibold text-amber-900">
+              {lang === 'ar'
+                ? 'مطلوب تأكيد هوية حديث (إعادة مصادقة) لإتمام حذف حساب Firebase Auth:'
+                : 'Ré-authentification récente requise pour finaliser la suppression :'}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              {hasPasswordProvider && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3" />
+                    <input
+                      type="password"
+                      value={reauthPassword}
+                      onChange={(e) => setReauthPassword(e.target.value)}
+                      placeholder={lang === 'ar' ? 'كلمة المرور الحالية' : 'Mot de passe actuel'}
+                      className="ps-8 pe-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingAccount}
+                    onClick={handlePasswordReauthAndDelete}
+                    className="px-3.5 py-2 rounded-lg bg-rose-700 text-white text-xs font-semibold hover:bg-rose-800"
+                  >
+                    {lang === 'ar' ? 'تأكيد وحذف الحساب' : 'Confirmer et supprimer'}
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={handleGoogleReauthAndDelete}
+                className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                {lang === 'ar' ? 'إعادة المصادقة عبر Google والحذف' : 'Ré-authentifier avec Google et supprimer'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {deleteError && (
+          <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs">
+            {deleteError}
+          </div>
+        )}
+      </section>
+    </div>
   );
 };

@@ -1,7 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  EmailAuthProvider,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -10,6 +13,7 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
@@ -88,6 +92,9 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -96,4 +103,5 @@ export {
   sendPasswordResetEmail,
   sendEmailVerification,
   signOut,
+  updateProfile,
 };
