@@ -27,6 +27,7 @@ import {
   submitReport,
   toggleFavorite,
 } from '../lib/marketplaceService';
+import { classifyMessagingError } from '../lib/messaging';
 import type { EmploymentType, JobDoc } from '../types/marketplace';
 
 interface JobsViewProps {
@@ -185,17 +186,21 @@ export const JobsView: React.FC<JobsViewProps> = ({ initialQuery = '', initialWi
 
   const handleMessageEmployer = async (job: JobDoc) => {
     if (!ensureEligibleAction(setFeedback)) return;
-    const convId = await startOrOpenConversation({
-      currentUid: user!.uid,
-      currentName: publicUser?.displayName || user!.displayName || 'مستخدم',
-      otherUid: job.employerId,
-      otherName: job.companyName,
-      contextType: 'job',
-      contextId: job.id,
-      contextTitle: job.title,
-    });
-    setSelectedConversationId(convId);
-    setActiveTab('messages');
+    try {
+      const convId = await startOrOpenConversation({
+        currentUid: user!.uid,
+        currentName: publicUser?.displayName || user!.displayName || 'مستخدم',
+        otherUid: job.employerId,
+        otherName: job.companyName,
+        contextType: 'job',
+        contextId: job.id,
+        contextTitle: job.title,
+      });
+      setSelectedConversationId(convId);
+      setActiveTab('messages');
+    } catch (err) {
+      setFeedback(classifyMessagingError(err, lang).message);
+    }
   };
 
   const handlePublishJob = async (e: React.FormEvent) => {

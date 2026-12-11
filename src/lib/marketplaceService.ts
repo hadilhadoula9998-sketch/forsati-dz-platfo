@@ -22,6 +22,12 @@ import { deleteObject, getBlob, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, storage, signOut, OperationType, handleFirestoreError } from './firebase';
 import { CVValidationError, validateCVFile, type CVValidationErrorCode } from './fileValidation';
 import type { FraudCheckResult } from './matching';
+import {
+  assertConversationParticipant,
+  buildConversationId,
+  normalizeMessagingName,
+  validateMessageBody,
+} from './messaging';
 import type {
   ApplicationStatus,
   AuditLogDoc,
@@ -886,18 +892,17 @@ export async function startOrOpenConversation(input: {
   contextId?: string;
   contextTitle?: string;
 }): Promise<string> {
-  if (input.currentUid === input.otherUid) {
-    throw new Error('SELF_CONVERSATION');
-  }
-  const sortedIds = [input.currentUid, input.otherUid].sort();
-  const convId = `${sortedIds[0]}_${sortedIds[1]}_${input.contextType}`.slice(0, 120);
+  const convId = buildConversationId(input.currentUid, input.otherUid, input.contextType);
+  const sortedIds = [input.currentUid.trim(), input.otherUid.trim()].sort();
   try {
     const existing = await getDoc(doc(db, 'conversations', convId));
     if (!existing.exists()) {
+      const safeCurrentName = normalizeMessagingName(input.currentName, 'مستخدم');
+      const safeOtherName = normalizeMessagingName(input.otherName, 'مستخدم');
       const names =
-        sortedIds[0] === input.currentUid
-          ? [input.currentName.slice(0, 80), input.otherName.slice(0, 80)]
-          : [input.otherName.slice(0, 80), input.currentName.slice(0, 80)];
+        sortedIds[0] === input.currentUid.trim()
+          ? [safeCurrentName, safeOtherName]
+          : [safeOtherName, safeCurrentName];
       await setDoc(doc(db, 'conversations', convId), {
         participantIds: sortedIds,
         participantNames: names,
@@ -918,11 +923,17 @@ export async function startOrOpenConversation(input: {
 
 export function subscribeConversations(
   uid: string,
-  onData: (items: ConversationDoc[]) => void
+  onData: (items: ConversationDoc[]) => void,
+  onError?: (error: Error) => void
 ): Unsubscribe {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid) {
+    onData([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'conversations'),
-    where('participantIds', 'array-contains', uid),
+    where('participantIds', 'array-contains', cleanUid),
     limit(30)
   );
   return onSnapshot(
@@ -936,16 +947,35 @@ export function subscribeConversations(
       });
       onData(list);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'conversations')
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      console.error('Conversations subscription error:', error);
+    }
   );
 }
 
 export function subscribeMessages(
   conversationId: string,
-  onData: (items: MessageDoc[]) => void
+  onData: (items: MessageDoc[]) => void,
+  onError?: (error: Error) => void,
+  currentUid?: string,
+  participantIds?: string[]
 ): Unsubscribe {
+  const cleanConvId = (conversationId || '').trim();
+  if (!cleanConvId) {
+    onData([]);
+    return () => {};
+  }
+  if (participantIds && (!currentUid || !participantIds.includes(currentUid))) {
+    onData([]);
+    onError?.(new Error('UNAUTHORIZED_CONVERSATION_ACCESS'));
+    return () => {};
+  }
   const q = query(
-    collection(db, 'conversations', conversationId, 'messages'),
+    collection(db, 'conversations', cleanConvId, 'messages'),
     orderBy('createdAt', 'asc'),
     limit(100)
   );
@@ -954,7 +984,13 @@ export function subscribeMessages(
     (snap) => {
       onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MessageDoc, 'id'>) })));
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, `conversations/${conversationId}/messages`)
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      console.error(`Messages subscription error (${cleanConvId}):`, error);
+    }
   );
 }
 
@@ -964,14 +1000,15 @@ export async function sendMessage(input: {
   senderName: string;
   body: string;
 }): Promise<void> {
-  const cleanBody = input.body.trim().slice(0, 2000);
-  if (!cleanBody) return;
+  assertConversationParticipant(input.conversation, input.senderId);
+  const cleanBody = validateMessageBody(input.body);
+  const safeSenderName = normalizeMessagingName(input.senderName, 'مستخدم');
   const msgId = makeSafeId('msg');
   const otherUid = input.conversation.participantIds.find((id) => id !== input.senderId) || '';
   try {
     await setDoc(doc(db, 'conversations', input.conversation.id, 'messages', msgId), {
       senderId: input.senderId,
-      senderName: input.senderName.trim().slice(0, 80),
+      senderName: safeSenderName,
       body: cleanBody,
       createdAt: serverTimestamp(),
     });
@@ -980,26 +1017,31 @@ export async function sendMessage(input: {
       unreadBy: otherUid ? [otherUid] : [],
       updatedAt: serverTimestamp(),
     });
-    if (otherUid) {
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `conversations/${input.conversation.id}/messages/${msgId}`);
+  }
+
+  if (otherUid) {
+    try {
       await createNotification({
         recipientId: otherUid,
         senderId: input.senderId,
         type: 'message',
         contextId: input.conversation.id,
-        titleAr: `رسالة جديدة من ${input.senderName}`,
-        titleFr: `Nouveau message de ${input.senderName}`,
+        titleAr: `رسالة جديدة من ${safeSenderName}`,
+        titleFr: `Nouveau message de ${safeSenderName}`,
         bodyAr: cleanBody.slice(0, 140),
         bodyFr: cleanBody.slice(0, 140),
         linkTab: 'messages',
       });
+    } catch (notifErr) {
+      console.warn('Non-fatal notification failure after message send:', notifErr);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `conversations/${input.conversation.id}/messages/${msgId}`);
   }
 }
 
 export async function markConversationRead(conversation: ConversationDoc, uid: string): Promise<void> {
-  if (!conversation.unreadBy.includes(uid)) return;
+  if (!uid || !conversation.participantIds.includes(uid) || !conversation.unreadBy.includes(uid)) return;
   try {
     await updateDoc(doc(db, 'conversations', conversation.id), {
       unreadBy: conversation.unreadBy.filter((id) => id !== uid),

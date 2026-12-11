@@ -28,6 +28,7 @@ import {
   submitReport,
   toggleFavorite,
 } from '../lib/marketplaceService';
+import { classifyMessagingError } from '../lib/messaging';
 import type { PricingModel, ReviewDoc, ServiceCategory, ServiceDoc } from '../types/marketplace';
 
 interface ServicesViewProps {
@@ -224,17 +225,21 @@ export const ServicesView: React.FC<ServicesViewProps> = ({ initialQuery = '', i
 
   const handleMessageProvider = async (svc: ServiceDoc) => {
     if (!ensureEligibleAction(setReqFeedback)) return;
-    const convId = await startOrOpenConversation({
-      currentUid: user!.uid,
-      currentName: publicUser?.displayName || user!.displayName || 'زبون',
-      otherUid: svc.providerId,
-      otherName: svc.providerName,
-      contextType: 'service',
-      contextId: svc.id,
-      contextTitle: svc.title,
-    });
-    setSelectedConversationId(convId);
-    setActiveTab('messages');
+    try {
+      const convId = await startOrOpenConversation({
+        currentUid: user!.uid,
+        currentName: publicUser?.displayName || user!.displayName || 'زبون',
+        otherUid: svc.providerId,
+        otherName: svc.providerName,
+        contextType: 'service',
+        contextId: svc.id,
+        contextTitle: svc.title,
+      });
+      setSelectedConversationId(convId);
+      setActiveTab('messages');
+    } catch (err) {
+      setReqFeedback(classifyMessagingError(err, lang).message);
+    }
   };
 
   const handleReportSubmit = async (e: React.FormEvent) => {
