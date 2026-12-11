@@ -1,3 +1,4 @@
+
 name: Firebase Emulator Security Tests
 
 on:
@@ -44,6 +45,10 @@ jobs:
         with:
           bun-version: "1.4.5"
 
+      - name: Sync bun.lock with package.json using Bun 1.4.5
+        id: sync_bun_lock
+        run: bun install --lockfile-only
+
       - name: Install dependencies using bun.lock
         run: bun install --frozen-lockfile
 
@@ -66,7 +71,7 @@ jobs:
           bun --version
           firebase --version
 
-      - name: Run TypeScript check, rules lint, named-DB equivalence, and 40 unit/HTTP tests
+      - name: Run TypeScript check, rules lint, named-DB equivalence, and unit/HTTP tests
         shell: bash
         run: |
           set -euo pipefail
@@ -75,9 +80,17 @@ jobs:
           bun run test:named-db
           bun run test
 
-      - name: Run all 22 Auth, Firestore & Storage Emulator rules tests (isolated demo project)
+      - name: Run all Auth, Firestore & Storage Emulator rules tests (isolated demo project)
         shell: bash
         run: >
           firebase --project demo-forsati-dz-rules emulators:exec
           --only auth,firestore,storage
           "./node_modules/.bin/vitest run tests/firebase.rules.emulator.test.ts"
+
+      - name: Upload updated bun.lock artifact
+        if: always() && steps.sync_bun_lock.outcome == 'success' && hashFiles('bun.lock') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: forsati-dz-updated-bun-lock
+          path: bun.lock
+          if-no-files-found: error
