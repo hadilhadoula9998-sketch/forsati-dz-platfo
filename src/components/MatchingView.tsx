@@ -1,15 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertCircle, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALGERIA_WILAYAS, getWilayaLabel } from '../data/algeria';
 import { TRANSLATIONS } from '../data/i18n';
+import { type MatchExplanation } from '../lib/matching';
 import {
-  evaluateOpportunitiesBatch,
-  type MatchExplanation,
-} from '../lib/matching';
+  EMPTY_OPPORTUNITIES_MESSAGE_AR,
+  EMPTY_OPPORTUNITIES_MESSAGE_FR,
+  isSampleListingText,
+  requestSmartMatches,
+} from '../lib/matchingClient';
 
 export const MatchingView: React.FC = () => {
-  const { lang, user, profile, publicUser, jobs, services, setActiveTab } = useApp();
+  const {
+    lang,
+    user,
+    profile,
+    publicUser,
+    jobs,
+    services,
+    loadingMarketplace,
+    setActiveTab,
+  } = useApp();
   const t = TRANSLATIONS[lang];
 
   const [skillsInput, setSkillsInput] = useState(profile?.skills.join(', ') || '');
@@ -20,6 +32,10 @@ export const MatchingView: React.FC = () => {
   const [matches, setMatches] = useState<MatchExplanation[]>([]);
   const [modeUsed, setModeUsed] = useState<'deterministic' | 'ai_enhanced'>('deterministic');
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<{ ar: string; fr: string } | null>(null);
+
+  const realJobs = jobs.filter((j) => !isSampleListingText(j.title, j.companyName));
+  const realServices = services.filter((s) => !isSampleListingText(s.title));
 
   const isEligibleVerified =
     Boolean(user?.emailVerified) &&
@@ -40,6 +56,7 @@ export const MatchingView: React.FC = () => {
 
   const runMatching = async () => {
     setLoading(true);
+    setErrorMessage(null);
     try {
       const candidateProfile = {
         skills: skillsInput.split(',').map((s) => s.trim()).filter(Boolean),
@@ -52,7 +69,7 @@ export const MatchingView: React.FC = () => {
       };
 
       const opportunities = [
-        ...jobs.map((j) => ({
+        ...realJobs.map((j) => ({
           id: j.id,
           kind: 'job' as const,
           title: j.title,
@@ -62,10 +79,8 @@ export const MatchingView: React.FC = () => {
           qualifications: j.qualifications || '',
           wilayaCode: j.wilayaCode,
           description: j.description,
-          isSample:
-            j.title.includes('نموذج تجريبي') || Boolean(j.companyName?.includes('نموذج تجريبي')),
         })),
-        ...services.map((s) => ({
+        ...realServices.map((s) => ({
           id: s.id,
           kind: 'service' as const,
           title: s.title,
@@ -73,61 +88,58 @@ export const MatchingView: React.FC = () => {
           requiredSkills: [s.category, s.title],
           wilayaCode: s.wilayaCode,
           description: s.description,
-          isSample: s.title.includes('نموذج تجريبي'),
         })),
       ];
 
-      if (opportunities.length === 0) {
+      const outcome = await requestSmartMatches({
+        profile: candidateProfile,
+        opportunities,
+        isEligibleVerified,
+        getIdToken: user ? () => user.getIdToken() : undefined,
+      });
+
+      if (outcome.status === 'error') {
+        setModeUsed('deterministic');
+        setMatches([]);
+        setErrorMessage({
+          ar: outcome.errorMessageAr,
+          fr: outcome.errorMessageFr,
+        });
+        return;
+      }
+
+      if (outcome.status === 'empty') {
         setModeUsed('deterministic');
         setMatches([]);
         return;
       }
 
-      if (user && isEligibleVerified) {
-        const idToken = await user.getIdToken();
-        const res = await fetch('/api/match', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            profile: candidateProfile,
-            opportunities,
-            useAI: true,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            mode: 'deterministic' | 'ai_enhanced';
-            matches: MatchExplanation[];
-          };
-          setModeUsed(data.mode);
-          setMatches(data.matches);
-          return;
-        }
-      }
-
-      // Deterministic local computation for visitors / unverified browsers without calling server AI API
-      const batch = evaluateOpportunitiesBatch(candidateProfile, opportunities.slice(0, 20));
-      setModeUsed('deterministic');
-      setMatches(batch.matches);
+      setModeUsed(outcome.mode);
+      setMatches(outcome.matches);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (jobs.length > 0 || services.length > 0) {
+    if (realJobs.length > 0 || realServices.length > 0) {
       runMatching();
     } else {
+      setModeUsed('deterministic');
       setMatches([]);
+      setErrorMessage(null);
     }
-  }, [jobs.length, services.length, isEligibleVerified]);
+  }, [realJobs.length, realServices.length, isEligibleVerified]);
 
   const allItemsMap = new Map<string, { title: string; kind: 'job' | 'service'; wilayaCode: string }>();
-  jobs.forEach((j) => allItemsMap.set(j.id, { title: j.title, kind: 'job', wilayaCode: j.wilayaCode }));
-  services.forEach((s) => allItemsMap.set(s.id, { title: s.title, kind: 'service', wilayaCode: s.wilayaCode }));
+  realJobs.forEach((j) =>
+    allItemsMap.set(j.id, { title: j.title, kind: 'job', wilayaCode: j.wilayaCode })
+  );
+  realServices.forEach((s) =>
+    allItemsMap.set(s.id, { title: s.title, kind: 'service', wilayaCode: s.wilayaCode })
+  );
+
+  const isBusy = loading || loadingMarketplace;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 pb-24 space-y-6">
@@ -219,24 +231,70 @@ export const MatchingView: React.FC = () => {
         <div className="md:col-span-3 flex gap-2">
           <button
             type="button"
-            disabled={loading}
+            disabled={isBusy}
             onClick={runMatching}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 disabled:opacity-60"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {lang === 'ar' ? 'تحديث التوافق' : 'Recalculer'}
+            <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+            {isBusy
+              ? (lang === 'ar' ? 'جاري التحديث...' : 'Actualisation...')
+              : (lang === 'ar' ? 'تحديث التوافق' : 'Recalculer')}
           </button>
         </div>
       </div>
 
       {/* Results */}
-      {jobs.length === 0 && services.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
-          <Sparkles className="w-6 h-6 text-teal-600 mx-auto" />
-          <p className="text-sm text-slate-600">
+      {isBusy ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3"
+        >
+          <RefreshCw className="w-6 h-6 text-teal-600 mx-auto animate-spin" />
+          <p className="text-sm font-medium text-slate-700">
             {lang === 'ar'
-              ? 'لا توجد عروض منشورة حالياً لحساب التوافق. انشر أو حمّل نماذج تجريبية من الصفحة الرئيسية.'
-              : 'Aucune opportunité publiée pour calculer la compatibilité.'}
+              ? 'جاري فحص الفرص المنشورة وتحديث نتائج التوافق...'
+              : 'Analyse des opportunités publiées et mise à jour de la compatibilité...'}
+          </p>
+        </div>
+      ) : errorMessage ? (
+        <div
+          role="alert"
+          className="bg-rose-50 border border-rose-200 rounded-2xl p-8 text-center space-y-4"
+        >
+          <AlertCircle className="w-6 h-6 text-rose-600 mx-auto" />
+          <p className="text-sm font-medium text-rose-900">
+            {lang === 'ar' ? errorMessage.ar : errorMessage.fr}
+          </p>
+          <button
+            type="button"
+            onClick={runMatching}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            {lang === 'ar' ? 'إعادة المحاولة' : 'Réessayer'}
+          </button>
+        </div>
+      ) : realJobs.length === 0 && realServices.length === 0 ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3"
+        >
+          <Sparkles className="w-6 h-6 text-teal-600 mx-auto" />
+          <p className="text-sm text-slate-700 font-medium">
+            {lang === 'ar' ? EMPTY_OPPORTUNITIES_MESSAGE_AR : EMPTY_OPPORTUNITIES_MESSAGE_FR}
+          </p>
+        </div>
+      ) : matches.length === 0 ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3"
+        >
+          <Sparkles className="w-6 h-6 text-teal-600 mx-auto" />
+          <p className="text-sm text-slate-700 font-medium">
+            {lang === 'ar' ? EMPTY_OPPORTUNITIES_MESSAGE_AR : EMPTY_OPPORTUNITIES_MESSAGE_FR}
           </p>
         </div>
       ) : (
@@ -254,11 +312,6 @@ export const MatchingView: React.FC = () => {
                     <div>
                       <p className="text-xs text-slate-500">
                         {meta.kind === 'job' ? t.nav.jobs : t.nav.services} · {getWilayaLabel(meta.wilayaCode, lang)}
-                        {m.isSample && (
-                          <span className="ms-2 font-semibold text-amber-700">
-                            · {lang === 'ar' ? 'نموذج تجريبي — ليست فرصة حقيقية' : 'Modèle de test — non réel'}
-                          </span>
-                        )}
                       </p>
                       <h3 className="text-base font-bold text-slate-900 mt-0.5">{meta.title}</h3>
                     </div>
