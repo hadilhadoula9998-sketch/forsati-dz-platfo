@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: forsati-dz
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: FIREBASE_STORAGE_ENABLED
+        value: "false"
+      - key: REQUIRE_SA_FIRESTORE_VERIFY
+        value: "false"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

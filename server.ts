@@ -345,7 +345,7 @@ export class FirestoreServerAccountDeletionStore implements AccountDeletionStore
     } else if (emuHost) {
       this.accessTokenProvider = async () => 'owner';
     } else {
-      this.accessTokenProvider = async () => getMetadataAccessToken(this.fetchImpl);
+      this.accessTokenProvider = async () => getServerServiceAccountAccessToken(this.fetchImpl);
     }
   }
 
@@ -694,6 +694,8 @@ export class FirestoreServerAccountDeletionStore implements AccountDeletionStore
   }
 }
 
+let cachedSaOAuthToken: { cacheKey: string; token: string; expiresAtMs: number } | null = null;
+
 async function getMetadataAccessToken(fetchImpl: typeof fetch = fetch): Promise<string> {
   try {
     const metaResp = await fetchImpl(
@@ -709,6 +711,95 @@ async function getMetadataAccessToken(fetchImpl: typeof fetch = fetch): Promise<
   } catch {
     return '';
   }
+}
+
+function toBase64Url(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+/**
+ * Resolves a server-side Google OAuth2 access token either from an explicit
+ * `FIREBASE_SERVICE_ACCOUNT_JSON` environment secret (for Render/external hosts)
+ * or from the GCP instance metadata server when running on Cloud Run (`K_SERVICE`).
+ */
+export async function getServerServiceAccountAccessToken(
+  fetchImpl: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string> {
+  const rawJson = env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const creds = JSON.parse(rawJson) as {
+        client_email?: string;
+        private_key?: string;
+        token_uri?: string;
+      };
+      const clientEmail = creds.client_email?.trim() || '';
+      const privateKey = creds.private_key?.replace(/\\n/g, '\n') || '';
+      const tokenUri = creds.token_uri?.trim() || 'https://oauth2.googleapis.com/token';
+      if (clientEmail && privateKey) {
+        const cacheKey = `${clientEmail}:${tokenUri}`;
+        if (
+          cachedSaOAuthToken &&
+          cachedSaOAuthToken.cacheKey === cacheKey &&
+          Date.now() < cachedSaOAuthToken.expiresAtMs
+        ) {
+          return cachedSaOAuthToken.token;
+        }
+        const nowSec = Math.floor(Date.now() / 1000);
+        const headerSeg = toBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+        const claimSeg = toBase64Url(
+          JSON.stringify({
+            iss: clientEmail,
+            scope:
+              'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write',
+            aud: tokenUri,
+            iat: nowSec,
+            exp: nowSec + 3600,
+          })
+        );
+        const signer = crypto.createSign('RSA-SHA256');
+        signer.update(`${headerSeg}.${claimSeg}`);
+        signer.end();
+        const sigSeg = toBase64Url(signer.sign(privateKey));
+        const assertion = `${headerSeg}.${claimSeg}.${sigSeg}`;
+
+        const tokenResp = await fetchImpl(tokenUri, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+            assertion,
+          }).toString(),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (tokenResp.ok) {
+          const tokData = (await tokenResp.json()) as { access_token?: string; expires_in?: number };
+          const accessToken = tokData.access_token || '';
+          if (accessToken) {
+            const ttlMs = Math.max(60, Number(tokData.expires_in || 3600) - 60) * 1000;
+            cachedSaOAuthToken = {
+              cacheKey,
+              token: accessToken,
+              expiresAtMs: Date.now() + ttlMs,
+            };
+            return accessToken;
+          }
+        }
+      }
+    } catch {
+      // Never leak key parsing details; fall through cleanly
+    }
+  }
+
+  if (env.K_SERVICE?.trim()) {
+    return getMetadataAccessToken(fetchImpl);
+  }
+  return '';
 }
 
 /**
@@ -871,6 +962,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
 function getAllowedOrigins(): Set<string> {
   const configured = [
     process.env.APP_URL || '',
+    process.env.RENDER_EXTERNAL_URL || '',
     ...(process.env.ALLOWED_ORIGINS || '').split(','),
   ]
     .map((v) => v.trim())
@@ -881,7 +973,9 @@ function getAllowedOrigins(): Set<string> {
 export function isProductionRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.NODE_ENV === 'production') return true;
   if (env.VITEST === 'true' || env.NODE_ENV === 'test') return false;
-  return Boolean(env.K_SERVICE?.trim());
+  return Boolean(
+    env.K_SERVICE?.trim() || env.RENDER?.trim() || env.RENDER_EXTERNAL_URL?.trim()
+  );
 }
 
 export function resolveTrustedProxyHops(env: NodeJS.ProcessEnv = process.env): number {
@@ -892,7 +986,7 @@ export function resolveTrustedProxyHops(env: NodeJS.ProcessEnv = process.env): n
       return Math.min(5, parsed);
     }
   }
-  return env.K_SERVICE?.trim() ? 1 : 0;
+  return env.K_SERVICE?.trim() || env.RENDER?.trim() || env.RENDER_EXTERNAL_URL?.trim() ? 1 : 0;
 }
 
 function normalizeIp(raw: string | undefined): string {
@@ -1212,22 +1306,8 @@ export async function cleanupUserCvStorageObjects(
     baseUrl = `http://${emulatorHost}/storage/v1/b/${encodeURIComponent(bucket)}/o`;
   } else {
     let token = options.accessToken || '';
-    if (!token && process.env.K_SERVICE?.trim()) {
-      try {
-        const metaResp = await fetchImpl(
-          'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-          {
-            headers: { 'Metadata-Flavor': 'Google' },
-            signal: AbortSignal.timeout(2000),
-          }
-        );
-        if (metaResp.ok) {
-          const tokenJson = (await metaResp.json()) as { access_token?: string };
-          token = tokenJson.access_token || '';
-        }
-      } catch {
-        token = '';
-      }
+    if (!token) {
+      token = await getServerServiceAccountAccessToken(fetchImpl);
     }
     if (!token) {
       return {
@@ -1756,8 +1836,8 @@ export async function verifyUserFirestoreCleanup(
     let saToken = options.accessToken?.trim() || '';
     if (!saToken && options.accessTokenProvider) {
       saToken = (await options.accessTokenProvider())?.trim() || '';
-    } else if (!saToken && env.K_SERVICE?.trim()) {
-      saToken = (await getMetadataAccessToken(fetchImpl))?.trim() || '';
+    } else if (!saToken) {
+      saToken = (await getServerServiceAccountAccessToken(fetchImpl, env))?.trim() || '';
     }
 
     if (saToken) {
@@ -1862,8 +1942,8 @@ export async function runReportsRetentionJob(
     bearerToken = options.accessToken?.trim() || '';
     if (!bearerToken && options.accessTokenProvider) {
       bearerToken = (await options.accessTokenProvider())?.trim() || '';
-    } else if (!bearerToken && env.K_SERVICE?.trim()) {
-      bearerToken = (await getMetadataAccessToken(fetchImpl))?.trim() || '';
+    } else if (!bearerToken) {
+      bearerToken = (await getServerServiceAccountAccessToken(fetchImpl, env))?.trim() || '';
     }
     if (bearerToken) {
       credentialMode = 'service_account_oauth';
@@ -2319,7 +2399,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
     options.accountDeletionStore ??
     (process.env.FIRESTORE_EMULATOR_HOST?.trim()
       ? new FirestoreServerAccountDeletionStore()
-      : process.env.K_SERVICE?.trim() && !process.env.VITEST
+      : (process.env.K_SERVICE?.trim() || process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim()) &&
+          !process.env.VITEST
         ? new ResilientAccountDeletionStore()
         : new InMemoryAccountDeletionStore());
   const firestoreCleanupVerifier =
@@ -2841,12 +2922,15 @@ expressApp.post(
     const storageResult = await storageCleanup(uid);
     const hasRemaining = Array.isArray(storageResult.remainingPaths) && storageResult.remainingPaths.length > 0;
     const isProduction = isProductionRuntime();
+    const storageExplicitlyDisabled = process.env.FIREBASE_STORAGE_ENABLED === 'false';
 
     const failed =
       storageResult.status === 'iam_denied' ||
       storageResult.status === 'partial_or_failed' ||
       hasRemaining ||
-      (storageResult.status === 'skipped_no_server_storage_creds' && isProduction);
+      (storageResult.status === 'skipped_no_server_storage_creds' &&
+        isProduction &&
+        !storageExplicitlyDisabled);
 
     if (failed) {
       const errorCode =
@@ -3335,7 +3419,11 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir, { dotfiles: 'deny' }));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API_ROUTE_NOT_FOUND' });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

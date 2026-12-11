@@ -7,10 +7,12 @@ import {
   cleanupUserCvStorageObjects,
   createApp,
   FirestoreServerAccountDeletionStore,
+  getServerServiceAccountAccessToken,
   InMemoryAccountDeletionStore,
   isProductionRuntime,
   ResilientAccountDeletionStore,
   resolveClientIp,
+  resolveTrustedProxyHops,
   retryPendingReportsRetention,
   runReportsRetentionJob,
   verifyFirestoreEligibility,
@@ -2641,6 +2643,179 @@ describe('Server CV validation, Auth, Rate Limiting, Headers & Account Deletion 
       expect(content).toContain('rel="noopener noreferrer"');
       expect(content).not.toContain('1AFhUuD8hc');
     }
+  });
+
+  it('supports Render Free runtime detection, proxy hops, RENDER_EXTERNAL_URL CORS, FIREBASE_STORAGE_ENABLED=false, and FIREBASE_SERVICE_ACCOUNT_JSON OAuth exchange', async () => {
+    // 1. Render environment detection & trusted proxy hop resolution
+    expect(isProductionRuntime({ RENDER: 'true' } as NodeJS.ProcessEnv)).toBe(true);
+    expect(
+      isProductionRuntime({ RENDER_EXTERNAL_URL: 'https://forsati-dz.onrender.com' } as NodeJS.ProcessEnv)
+    ).toBe(true);
+    expect(resolveTrustedProxyHops({ RENDER: 'true' } as NodeJS.ProcessEnv)).toBe(1);
+    expect(
+      resolveTrustedProxyHops({ RENDER_EXTERNAL_URL: 'https://forsati-dz.onrender.com' } as NodeJS.ProcessEnv)
+    ).toBe(1);
+
+    // 2. Generate ephemeral RSA keypair once for RS256 ID token + SA JWT assertion tests
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rsHeader = Buffer.from(
+      JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'render-test-kid' })
+    ).toString('base64url');
+    const rsPayload = Buffer.from(
+      JSON.stringify({
+        aud: 'gen-lang-client-0135957083',
+        iss: 'https://securetoken.google.com/gen-lang-client-0135957083',
+        sub: 'render_free_uid',
+        email: 'render-test@example.dz',
+        email_verified: true,
+        auth_time: nowSec - 5,
+        iat: nowSec - 5,
+        exp: nowSec + 3600,
+      })
+    ).toString('base64url');
+    const rsSigner = crypto.createSign('RSA-SHA256');
+    rsSigner.update(`${rsHeader}.${rsPayload}`);
+    rsSigner.end();
+    const rsToken = `${rsHeader}.${rsPayload}.${rsSigner.sign(privateKey).toString('base64url')}`;
+
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.includes('securetoken@system.gserviceaccount.com')) {
+        return new Response(JSON.stringify({ 'render-test-kid': publicKey }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+        });
+      }
+      return realFetch(input, init);
+    });
+
+    const prevRenderUrl = process.env.RENDER_EXTERNAL_URL;
+    const prevStorageEnabled = process.env.FIREBASE_STORAGE_ENABLED;
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.RENDER_EXTERNAL_URL = 'https://forsati-dz.onrender.com';
+    process.env.FIREBASE_STORAGE_ENABLED = 'false';
+    process.env.NODE_ENV = 'production';
+
+    let authDeleteCalls = 0;
+    const renderApp = createApp({
+      accountDeletionStore: new InMemoryAccountDeletionStore(),
+      storageCleanup: async () => ({
+        status: 'skipped_no_server_storage_creds',
+        deletedPaths: [],
+        remainingPaths: [],
+        skippedCrossUidCount: 0,
+        errorCode: 'STORAGE_CREDENTIALS_UNAVAILABLE',
+      }),
+      verifyFirestoreCleanup: async (u) => ({
+        ok: true,
+        verifiedPaths: [`users/${u.uid}`],
+        credentialMode: 'user_id_token_scoped_fallback',
+      }),
+      deleteAuthAccount: async () => {
+        authDeleteCalls += 1;
+        return { ok: true };
+      },
+    });
+
+    const renderServer = await new Promise<http.Server>((resolve) => {
+      const s = renderApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (renderServer.address() as { port: number }).port;
+      const healthAllowed = await realFetch(`http://127.0.0.1:${port}/api/health`, {
+        headers: { Origin: 'https://forsati-dz.onrender.com' },
+      });
+      expect(healthAllowed.status).toBe(200);
+      expect(healthAllowed.headers.get('access-control-allow-origin')).toBe(
+        'https://forsati-dz.onrender.com'
+      );
+
+      const healthDenied = await realFetch(`http://127.0.0.1:${port}/api/health`, {
+        headers: { Origin: 'https://evil-phish.example' },
+      });
+      expect(healthDenied.status).toBe(403);
+
+      // 3a. With FIREBASE_STORAGE_ENABLED=false under NODE_ENV=production, preflight skips Storage (200)
+      const preRes = await realFetch(`http://127.0.0.1:${port}/api/account/delete/preflight`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rsToken}` },
+        body: JSON.stringify({ confirm: 'DELETE' }),
+      });
+      expect(preRes.status).toBe(200);
+      const preJson = (await preRes.json()) as {
+        authorized: boolean;
+        stage: string;
+        storageVerifiedBy: string;
+      };
+      expect(preJson.authorized).toBe(true);
+      expect(preJson.stage).toBe('storage_completed');
+      expect(preJson.storageVerifiedBy).toBe('client_fallback_non_prod');
+      expect(authDeleteCalls).toBe(0);
+
+      // 3b. When FIREBASE_STORAGE_ENABLED is unset in production, a fresh deletionId still fails closed (502)
+      delete process.env.FIREBASE_STORAGE_ENABLED;
+      const strictRes = await realFetch(`http://127.0.0.1:${port}/api/account/delete/preflight`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${rsToken}` },
+        body: JSON.stringify({ confirm: 'DELETE', deletionId: 'del_render_strict_check' }),
+      });
+      expect(strictRes.status).toBe(502);
+      expect(authDeleteCalls).toBe(0);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevRenderUrl === undefined) delete process.env.RENDER_EXTERNAL_URL;
+      else process.env.RENDER_EXTERNAL_URL = prevRenderUrl;
+      if (prevStorageEnabled === undefined) delete process.env.FIREBASE_STORAGE_ENABLED;
+      else process.env.FIREBASE_STORAGE_ENABLED = prevStorageEnabled;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      await new Promise<void>((resolve, reject) => renderServer.close((err) => (err ? reject(err) : resolve())));
+    }
+
+    // 4. FIREBASE_SERVICE_ACCOUNT_JSON signs RS256 JWT assertion and exchanges for OAuth access token
+    const observedGrants: Array<{ grantType: string; jwtParts: number; iss: string }> = [];
+    const mockOAuthFetch: typeof fetch = async (_input, init) => {
+      const params = new URLSearchParams(String(init?.body || ''));
+      const assertion = params.get('assertion') || '';
+      const parts = assertion.split('.');
+      const claims = JSON.parse(Buffer.from(parts[1] || '', 'base64url').toString('utf8')) as {
+        iss?: string;
+      };
+      observedGrants.push({
+        grantType: params.get('grant_type') || '',
+        jwtParts: parts.length,
+        iss: claims.iss || '',
+      });
+      return new Response(JSON.stringify({ access_token: 'mock-sa-oauth-access-token', expires_in: 3600 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const saToken = await getServerServiceAccountAccessToken(mockOAuthFetch, {
+      FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+        client_email: 'render-test-sa@gen-lang-client-0135957083.iam.gserviceaccount.com',
+        private_key: privateKey,
+        token_uri: 'https://oauth2.mock.local/token',
+      }),
+    } as NodeJS.ProcessEnv);
+
+    expect(saToken).toBe('mock-sa-oauth-access-token');
+    expect(observedGrants).toEqual([
+      {
+        grantType: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        jwtParts: 3,
+        iss: 'render-test-sa@gen-lang-client-0135957083.iam.gserviceaccount.com',
+      },
+    ]);
   });
 });
 
