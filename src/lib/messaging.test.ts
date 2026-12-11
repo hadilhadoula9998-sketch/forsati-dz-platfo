@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TRANSLATIONS } from '../data/i18n';
 import type { ConversationDoc, MessageDoc, PublicUserDoc } from '../types/marketplace';
 import {
@@ -283,6 +283,10 @@ describe('FORSATI DZ Messaging System (Isolated Mock Suite)', () => {
     mockedAppContext.selectedConversationId = null;
   });
 
+  afterEach(() => {
+    resetMockStore();
+  });
+
   describe('1. Conversation creation, sending, receiving, and read tracking', () => {
     it('creates a deterministic conversation, reuses existing conversation, and blocks self-messaging', async () => {
       await expect(
@@ -420,7 +424,15 @@ describe('FORSATI DZ Messaging System (Isolated Mock Suite)', () => {
         ['user_karim', 'السلام عليكم، هل ما زالت الوظيفة متاحة؟'],
         ['user_nadia', 'وعليكم السلام، نعم ما زلنا نستقبل الطلبات.'],
       ]);
-      expect(karimConvsSnapshots[karimConvsSnapshots.length - 1][0].unreadBy).toEqual(['user_karim']);
+      expect(threadAfterReply[0].createdAt.toMillis()).toBeLessThan(
+        threadAfterReply[1].createdAt.toMillis()
+      );
+      const karimLatestConv = karimConvsSnapshots[karimConvsSnapshots.length - 1][0];
+      expect(karimLatestConv.unreadBy).toEqual(['user_karim']);
+
+      // First user marks reply as read -> unreadBy returns to []
+      await markConversationRead(karimLatestConv, 'user_karim');
+      expect(karimConvsSnapshots[karimConvsSnapshots.length - 1][0].unreadBy).toEqual([]);
 
       unsubKarimConvs();
       unsubNadiaConvs();
@@ -734,6 +746,36 @@ describe('FORSATI DZ Messaging System (Isolated Mock Suite)', () => {
         k.startsWith(`conversations/${convId}/messages/`)
       );
       expect(savedMessagesAfterRetry).toHaveLength(1);
+
+      // Message thread subscription error calls onError and succeeds on retry
+      mockStore.failMode.subscribeMessages = new Error('network timeout');
+      const threadSubErrors: Error[] = [];
+      const unsubThreadFail = subscribeMessages(
+        convId,
+        () => {},
+        (err) => {
+          threadSubErrors.push(err);
+        },
+        'user_karim',
+        conv.participantIds
+      );
+      expect(threadSubErrors[0]?.message).toContain('timeout');
+      unsubThreadFail();
+
+      mockStore.failMode.subscribeMessages = null;
+      let recoveredMessages: MessageDoc[] = [];
+      const unsubThreadRecover = subscribeMessages(
+        convId,
+        (items) => {
+          recoveredMessages = items;
+        },
+        undefined,
+        'user_karim',
+        conv.participantIds
+      );
+      expect(recoveredMessages).toHaveLength(1);
+      expect(recoveredMessages[0].body).toBe('رسالة بعد عودة الشبكة');
+      unsubThreadRecover();
     });
 
     it('renders loading indicator, conversation/message network alerts, and send error alert in MessagesView', () => {
