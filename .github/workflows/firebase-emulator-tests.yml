@@ -1,4 +1,3 @@
-
 name: Firebase Emulator Security Tests
 
 on:
@@ -71,7 +70,7 @@ jobs:
           bun --version
           firebase --version
 
-      - name: Run TypeScript check, rules lint, named-DB equivalence, and unit/HTTP tests
+      - name: Run TypeScript check, rules lint, named-DB equivalence, and 40 unit/HTTP tests
         shell: bash
         run: |
           set -euo pipefail
@@ -80,12 +79,12 @@ jobs:
           bun run test:named-db
           bun run test
 
-      - name: Run all Auth, Firestore & Storage Emulator rules tests (isolated demo project)
+      - name: Run Auth, Firestore, Storage & Messaging Emulator tests (isolated demo project)
         shell: bash
         run: >
           firebase --project demo-forsati-dz-rules emulators:exec
           --only auth,firestore,storage
-          "./node_modules/.bin/vitest run tests/firebase.rules.emulator.test.ts"
+          "./node_modules/.bin/vitest run --no-file-parallelism tests/firebase.rules.emulator.test.ts tests/messaging.emulator.test.ts"
 
       - name: Upload updated bun.lock artifact
         if: always() && steps.sync_bun_lock.outcome == 'success' && hashFiles('bun.lock') != ''
