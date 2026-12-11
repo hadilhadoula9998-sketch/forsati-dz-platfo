@@ -18,6 +18,7 @@ export interface OpportunityCandidateInput {
   qualifications?: string;
   wilayaCode: string;
   description: string;
+  isSample?: boolean;
 }
 
 export interface MatchExplanation {
@@ -30,6 +31,13 @@ export interface MatchExplanation {
   reasonsAr: string[];
   reasonsFr: string[];
   source: 'deterministic' | 'ai_enhanced';
+  isSample?: boolean;
+}
+
+export interface MatchBatchEvaluation {
+  matches: MatchExplanation[];
+  hasPublishedOpportunities: boolean;
+  containsSampleData: boolean;
 }
 
 export interface FraudCheckResult {
@@ -50,26 +58,39 @@ export function computeDeterministicMatch(
   profile: CandidateMatchProfile,
   opportunity: OpportunityCandidateInput
 ): MatchExplanation {
-  const userSkills = profile.skills.map(normalizeToken).filter(Boolean);
-  const reqSkills = opportunity.requiredSkills.map(normalizeToken).filter(Boolean);
+  const userSkills = profile.skills
+    .map(normalizeToken)
+    .filter((token) => token.length > 0 && /[\p{L}\p{N}]/u.test(token));
+  const cleanedRequired = opportunity.requiredSkills
+    .map((raw) => ({ raw: raw.trim(), norm: normalizeToken(raw) }))
+    .filter((entry) => entry.norm.length > 0 && /[\p{L}\p{N}]/u.test(entry.norm));
 
   const matchedSkills: string[] = [];
   const missingSkills: string[] = [];
 
-  for (const rawReq of opportunity.requiredSkills) {
-    const normReq = normalizeToken(rawReq);
-    const found = userSkills.some(
-      (s) => s === normReq || s.includes(normReq) || normReq.includes(s)
-    );
+  for (const entry of cleanedRequired) {
+    const found =
+      userSkills.length > 0 &&
+      userSkills.some(
+        (s) =>
+          s === entry.norm ||
+          (s.length >= 2 && entry.norm.length >= 2 && (s.includes(entry.norm) || entry.norm.includes(s)))
+      );
     if (found) {
-      matchedSkills.push(rawReq);
+      matchedSkills.push(entry.raw);
     } else {
-      missingSkills.push(rawReq);
+      missingSkills.push(entry.raw);
     }
   }
 
   // 1. Skills overlap (45 pts)
-  const skillRatio = reqSkills.length > 0 ? matchedSkills.length / reqSkills.length : 0.4;
+  // Never award partial skill bonus when the user has not entered any skills
+  const skillRatio =
+    userSkills.length === 0
+      ? 0
+      : cleanedRequired.length > 0
+        ? matchedSkills.length / cleanedRequired.length
+        : 0.4;
   const skillScore = Math.round(skillRatio * 45);
 
   // 2. Location match (20 pts)
@@ -117,9 +138,21 @@ export function computeDeterministicMatch(
   const reasonsAr: string[] = [];
   const reasonsFr: string[] = [];
 
-  if (matchedSkills.length > 0) {
-    reasonsAr.push(`تطابق ${matchedSkills.length} من أصل ${opportunity.requiredSkills.length || 1} مهارات مطلوبة: ${matchedSkills.slice(0, 4).join('، ')}`);
-    reasonsFr.push(`${matchedSkills.length} sur ${opportunity.requiredSkills.length || 1} compétences correspondantes : ${matchedSkills.slice(0, 4).join(', ')}`);
+  if (opportunity.isSample) {
+    reasonsAr.push('ملاحظة: هذه نتيجة على بيانات اختبار تجريبية وليست فرصة حقيقية منشورة.');
+    reasonsFr.push('Remarque : résultat calculé sur des données de test fictives et non sur une offre réelle.');
+  }
+
+  if (userSkills.length === 0) {
+    reasonsAr.push('لم تُدخل أي مهارات بعد؛ أضف مهاراتك للحصول على تقييم أدق للتوافق.');
+    reasonsFr.push('Aucune compétence saisie ; ajoutez vos compétences pour une évaluation précise.');
+  } else if (matchedSkills.length > 0) {
+    reasonsAr.push(
+      `تطابق ${matchedSkills.length} من أصل ${cleanedRequired.length || 1} مهارات مطلوبة: ${matchedSkills.slice(0, 4).join('، ')}`
+    );
+    reasonsFr.push(
+      `${matchedSkills.length} sur ${cleanedRequired.length || 1} compétences correspondantes : ${matchedSkills.slice(0, 4).join(', ')}`
+    );
   } else {
     reasonsAr.push('لا يوجد تطابق مباشر مع المهارات الأساسية المذكورة، يُنصح بتحديث قائمة المهارات.');
     reasonsFr.push('Aucune correspondance directe avec les compétences clés listées ; mettez à jour votre profil.');
@@ -156,6 +189,32 @@ export function computeDeterministicMatch(
     reasonsAr,
     reasonsFr,
     source: 'deterministic',
+    ...(opportunity.isSample ? { isSample: true } : {}),
+  };
+}
+
+export function evaluateOpportunitiesBatch(
+  profile: CandidateMatchProfile,
+  opportunities: OpportunityCandidateInput[]
+): MatchBatchEvaluation {
+  if (!Array.isArray(opportunities) || opportunities.length === 0) {
+    return {
+      matches: [],
+      hasPublishedOpportunities: false,
+      containsSampleData: false,
+    };
+  }
+
+  const containsSampleData = opportunities.some((opp) => Boolean(opp.isSample));
+  const hasPublishedOpportunities = opportunities.some((opp) => !opp.isSample);
+  const matches = opportunities
+    .map((opp) => computeDeterministicMatch(profile, opp))
+    .sort((a, b) => b.score - a.score);
+
+  return {
+    matches,
+    hasPublishedOpportunities,
+    containsSampleData,
   };
 }
 

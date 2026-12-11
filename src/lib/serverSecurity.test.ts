@@ -286,11 +286,71 @@ describe('Server CV validation, Auth, Rate Limiting, Headers & Account Deletion 
     expect(authMatch.status).toBe(200);
     const matchJson = (await authMatch.json()) as {
       mode: string;
-      matches: Array<{ opportunityId: string; score: number }>;
+      hasPublishedOpportunities: boolean;
+      containsSampleData: boolean;
+      matches: Array<{ opportunityId: string; score: number; isSample?: boolean; reasonsAr: string[] }>;
     };
     expect(matchJson.mode).toBe('deterministic');
+    expect(matchJson.hasPublishedOpportunities).toBe(true);
+    expect(matchJson.containsSampleData).toBe(false);
     expect(matchJson.matches[0]?.opportunityId).toBe('job_1');
     expect(matchJson.matches[0]?.score).toBeGreaterThan(70);
+
+    // Empty published opportunities -> empty matches, no fabricated results
+    const emptyMatchRes = await fetch(`${baseUrl}/api/match`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        profile: payload.profile,
+        opportunities: [],
+        useAI: true,
+      }),
+    });
+    expect(emptyMatchRes.status).toBe(200);
+    const emptyMatchJson = (await emptyMatchRes.json()) as {
+      mode: string;
+      hasPublishedOpportunities: boolean;
+      containsSampleData: boolean;
+      matches: unknown[];
+    };
+    expect(emptyMatchJson.mode).toBe('deterministic');
+    expect(emptyMatchJson.hasPublishedOpportunities).toBe(false);
+    expect(emptyMatchJson.containsSampleData).toBe(false);
+    expect(emptyMatchJson.matches).toEqual([]);
+
+    // Sample-only payload with zero user skills -> deterministic only, clearly labeled isSample, no real opportunities claimed
+    const sampleNoSkillsRes = await fetch(`${baseUrl}/api/match`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        profile: { ...payload.profile, skills: [] },
+        opportunities: [{ ...payload.opportunities[0], id: 'mock_http_1', isSample: true }],
+        useAI: true,
+      }),
+    });
+    expect(sampleNoSkillsRes.status).toBe(200);
+    const sampleNoSkillsJson = (await sampleNoSkillsRes.json()) as {
+      mode: string;
+      hasPublishedOpportunities: boolean;
+      containsSampleData: boolean;
+      matches: Array<{ opportunityId: string; isSample?: boolean; reasonsAr: string[] }>;
+    };
+    expect(sampleNoSkillsJson.mode).toBe('deterministic');
+    expect(sampleNoSkillsJson.hasPublishedOpportunities).toBe(false);
+    expect(sampleNoSkillsJson.containsSampleData).toBe(true);
+    expect(sampleNoSkillsJson.matches[0]?.isSample).toBe(true);
+    expect(
+      sampleNoSkillsJson.matches[0]?.reasonsAr.some((r) => r.includes('بيانات اختبار تجريبية'))
+    ).toBe(true);
+    expect(
+      sampleNoSkillsJson.matches[0]?.reasonsAr.some((r) => r.includes('لم تُدخل أي مهارات بعد'))
+    ).toBe(true);
   });
 
   it('enforces CSP/security headers, CORS origin allowlist, and blocks source/zip archive paths', async () => {

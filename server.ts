@@ -2606,17 +2606,22 @@ export function createApp(options: CreateAppOptions = {}): Express {
           qualifications: item.qualifications ? String(item.qualifications).slice(0, 600) : '',
           wilayaCode: String(item.wilayaCode || '16').slice(0, 2),
           description: String(item.description || '').slice(0, 1000),
+          isSample: Boolean(item.isSample),
         }))
         .filter((item) => item.id.length > 0 && item.title.length > 0);
 
       const deterministicResults: MatchExplanation[] = opportunities.map((opp) =>
         computeDeterministicMatch(profile, opp)
       );
+      const hasPublishedOpportunities = opportunities.some((opp) => !opp.isSample);
+      const containsSampleData = opportunities.some((opp) => Boolean(opp.isSample));
 
-      if (!ai || body.useAI === false || opportunities.length === 0) {
+      if (!ai || body.useAI === false || opportunities.length === 0 || !hasPublishedOpportunities) {
         deterministicResults.sort((a, b) => b.score - a.score);
         res.json({
           mode: 'deterministic',
+          hasPublishedOpportunities,
+          containsSampleData,
           matches: deterministicResults,
         });
         return;
@@ -2627,6 +2632,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
         res.json({
           mode: 'deterministic',
           aiQuotaLimited: true,
+          hasPublishedOpportunities,
+          containsSampleData,
           matches: deterministicResults,
         });
         return;
@@ -2696,12 +2703,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
         merged.sort((a, b) => b.score - a.score);
         res.json({
           mode: 'ai_enhanced',
+          hasPublishedOpportunities,
+          containsSampleData,
           matches: merged,
         });
       } catch {
         deterministicResults.sort((a, b) => b.score - a.score);
         res.json({
           mode: 'deterministic',
+          hasPublishedOpportunities,
+          containsSampleData,
           matches: deterministicResults,
         });
       }

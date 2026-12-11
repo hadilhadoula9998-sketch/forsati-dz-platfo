@@ -3,15 +3,16 @@ import { RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ALGERIA_WILAYAS, getWilayaLabel } from '../data/algeria';
 import { TRANSLATIONS } from '../data/i18n';
-import { computeDeterministicMatch, type MatchExplanation } from '../lib/matching';
+import {
+  evaluateOpportunitiesBatch,
+  type MatchExplanation,
+} from '../lib/matching';
 
 export const MatchingView: React.FC = () => {
   const { lang, user, profile, publicUser, jobs, services, setActiveTab } = useApp();
   const t = TRANSLATIONS[lang];
 
-  const [skillsInput, setSkillsInput] = useState(
-    profile?.skills.join(', ') || 'React, TypeScript, الكهرباء, إدارة المشاريع'
-  );
+  const [skillsInput, setSkillsInput] = useState(profile?.skills.join(', ') || '');
   const [wilayaCode, setWilayaCode] = useState(publicUser?.wilayaCode || '16');
   const [expYears, setExpYears] = useState(profile?.experienceYears || 2);
   const [quals, setQuals] = useState(profile?.qualifications || '');
@@ -27,7 +28,7 @@ export const MatchingView: React.FC = () => {
 
   useEffect(() => {
     if (profile) {
-      if (profile.skills.length > 0) setSkillsInput(profile.skills.join(', '));
+      setSkillsInput(profile.skills.join(', '));
       setExpYears(profile.experienceYears);
       setQuals(profile.qualifications || '');
       setAvailability(profile.availability);
@@ -61,6 +62,8 @@ export const MatchingView: React.FC = () => {
           qualifications: j.qualifications || '',
           wilayaCode: j.wilayaCode,
           description: j.description,
+          isSample:
+            j.title.includes('نموذج تجريبي') || Boolean(j.companyName?.includes('نموذج تجريبي')),
         })),
         ...services.map((s) => ({
           id: s.id,
@@ -70,8 +73,15 @@ export const MatchingView: React.FC = () => {
           requiredSkills: [s.category, s.title],
           wilayaCode: s.wilayaCode,
           description: s.description,
+          isSample: s.title.includes('نموذج تجريبي'),
         })),
       ];
+
+      if (opportunities.length === 0) {
+        setModeUsed('deterministic');
+        setMatches([]);
+        return;
+      }
 
       if (user && isEligibleVerified) {
         const idToken = await user.getIdToken();
@@ -99,12 +109,9 @@ export const MatchingView: React.FC = () => {
       }
 
       // Deterministic local computation for visitors / unverified browsers without calling server AI API
-      const localResults = opportunities
-        .slice(0, 20)
-        .map((opp) => computeDeterministicMatch(candidateProfile, opp))
-        .sort((a, b) => b.score - a.score);
+      const batch = evaluateOpportunitiesBatch(candidateProfile, opportunities.slice(0, 20));
       setModeUsed('deterministic');
-      setMatches(localResults);
+      setMatches(batch.matches);
     } finally {
       setLoading(false);
     }
@@ -113,6 +120,8 @@ export const MatchingView: React.FC = () => {
   useEffect(() => {
     if (jobs.length > 0 || services.length > 0) {
       runMatching();
+    } else {
+      setMatches([]);
     }
   }, [jobs.length, services.length, isEligibleVerified]);
 
@@ -170,6 +179,11 @@ export const MatchingView: React.FC = () => {
             type="text"
             value={skillsInput}
             onChange={(e) => setSkillsInput(e.target.value)}
+            placeholder={
+              lang === 'ar'
+                ? 'مثال: React, الكهرباء, المحاسبة'
+                : 'Ex : React, Électricité, Comptabilité'
+            }
             className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200"
           />
         </div>
@@ -240,6 +254,11 @@ export const MatchingView: React.FC = () => {
                     <div>
                       <p className="text-xs text-slate-500">
                         {meta.kind === 'job' ? t.nav.jobs : t.nav.services} · {getWilayaLabel(meta.wilayaCode, lang)}
+                        {m.isSample && (
+                          <span className="ms-2 font-semibold text-amber-700">
+                            · {lang === 'ar' ? 'نموذج تجريبي — ليست فرصة حقيقية' : 'Modèle de test — non réel'}
+                          </span>
+                        )}
                       </p>
                       <h3 className="text-base font-bold text-slate-900 mt-0.5">{meta.title}</h3>
                     </div>
