@@ -18,7 +18,7 @@ import {
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { deleteObject, getBlob, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBlob, ref } from 'firebase/storage';
 import { auth, db, storage, signOut, OperationType, handleFirestoreError } from './firebase';
 import { CVValidationError, validateCVFile, type CVValidationErrorCode } from './fileValidation';
 import type { FraudCheckResult } from './matching';
