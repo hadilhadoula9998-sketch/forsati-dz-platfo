@@ -167,11 +167,16 @@ export const ProfileView: React.FC = () => {
       setCvStoragePath(res.storagePath);
       setCvSha256(res.sha256);
       await refreshUserData();
-      setStatusMsg(
-        lang === 'ar'
-          ? 'تم التحقق من توقيع الملف، تحديث السيرة الذاتية في حسابك، وتنظيف الملف القديم بنجاح.'
-          : 'Signature vérifiée, CV mis à jour dans votre profil et ancien fichier nettoyé avec succès.'
-      );
+setStatusMsg(
+  lang === 'ar'
+    ? res.oldCvDeleted
+      ? 'تم التحقق من الملف وتحديث سيرتك الذاتية بنجاح.'
+      : 'تم تحديث سيرتك الذاتية، لكن تعذر تنظيف الملف القديم. يرجى إعادة المحاولة لاحقاً.'
+    : res.oldCvDeleted
+      ? 'Signature vérifiée et CV mis à jour avec succès.'
+      : 'CV mis à jour, mais le nettoyage de l’ancien fichier a échoué. Veuillez réessayer plus tard.'
+);
+
     } catch (err) {
       const code = err instanceof CVValidationError ? err.code : err instanceof Error ? err.message : '';
       if (code === 'INVALID_FILE_TYPE') {
