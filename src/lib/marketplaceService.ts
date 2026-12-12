@@ -354,6 +354,14 @@ export async function replaceUserCV(
   const uploadFn = deps.uploadCV ?? uploadUserCV;
   const uploaded = await uploadFn(input.uid, input.file);
 
+  const isOwnedPath = (path: string) =>
+    path.startsWith(`cvs/${input.uid}/`);
+
+  const deleteFn =
+    deps.deleteStoragePath ??
+    (async (targetPath: string) =>
+      deleteObject(ref(storage, targetPath)));
+
   const updateFn =
     deps.updatePrivateCvDoc ??
     (async (
@@ -372,52 +380,21 @@ export async function replaceUserCV(
         updatedAt: serverTimestamp(),
       });
     });
-
-  try {
-    await updateFn(input.uid, {
-      cvFileName: uploaded.fileName,
-      cvStoragePath: uploaded.storagePath,
-      cvSha256: uploaded.sha256,
-    });
-  } catch (error) {
-    if (uploaded.storagePath.startsWith(`cvs/${input.uid}/`)) {
-      const cleanupFn =
-        deps.deleteStoragePath ??
-        (async (targetPath: string) =>
-          deleteObject(ref(storage, targetPath)));
-
-      try {
-        await cleanupFn(uploaded.storagePath);
-      } catch (cleanupError) {
-        console.warn(
-          'Failed to clean up newly uploaded CV:',
-          cleanupError
-        );
-      }
-    }
-
-    throw error;
-  }
-
+  await updateFn(input.uid, {
+    cvFileName: uploaded.fileName,
+    cvStoragePath: uploaded.storagePath,
+    cvSha256: uploaded.sha256,
+  });
   const prevPath = (input.previousStoragePath || '').trim();
   let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
 
-  if (prevPath && prevPath !== uploaded.storagePath) {
-    if (!prevPath.startsWith(`cvs/${input.uid}/`)) {
+  if (prevPath && prevPath !== uploaded.storagePath && isOwnedPath(prevPath)) {
+    try {
+      await deleteFn(prevPath);
+      oldCvDeleted = true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
       oldCvDeleted = false;
-    } else {
-      const deleteFn =
-        deps.deleteStoragePath ??
-        (async (targetPath: string) =>
-          deleteObject(ref(storage, targetPath)));
-
-      try {
-        await deleteFn(prevPath);
-        oldCvDeleted = true;
-      } catch (err) {
-        const code = (err as { code?: string })?.code || '';
-        oldCvDeleted = code === 'storage/object-not-found';
-      }
     }
   }
 
@@ -461,7 +438,6 @@ export async function runServerFraudCheck(input: {
   }
   return (await res.json()) as FraudCheckResult;
 }
-
 // ==================== JOBS & COMPANIES ====================
 export async function listActiveJobs(): Promise<JobDoc[]> {
   try {
@@ -473,7 +449,6 @@ export async function listActiveJobs(): Promise<JobDoc[]> {
     handleFirestoreError(error, OperationType.LIST, 'jobs');
   }
 }
-
 export async function listEmployerJobs(uid: string): Promise<JobDoc[]> {
   try {
     const q = query(collection(db, 'jobs'), where('employerId', '==', uid), limit(50));
