@@ -415,8 +415,6 @@ export async function replaceUserCV
   };
 }
 
-}
-
 export async function downloadUserCVBlob(storagePath: string): Promise<Blob> {
   if (!storagePath || !storagePath.startsWith('cvs/')) {
     throw new Error('INVALID_CV_PATH');
