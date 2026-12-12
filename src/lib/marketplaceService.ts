@@ -353,9 +353,24 @@ export async function replaceUserCV(
   const uploadFn = deps.uploadCV ?? uploadUserCV;
   const uploaded = await uploadFn(input.uid, input.file);
 
+  const isOwnedPath = (path: string) =>
+    path.startsWith(`cvs/${input.uid}/`);
+
+  const deleteFn =
+    deps.deleteStoragePath ??
+    (async (targetPath: string) =>
+      deleteObject(ref(storage, targetPath)));
+
   const updateFn =
     deps.updatePrivateCvDoc ??
-    (async (uid: string, payload: { cvFileName: string; cvStoragePath: string; cvSha256: string }) => {
+    (async (
+      uid: string,
+      payload: {
+        cvFileName: string;
+        cvStoragePath: string;
+        cvSha256: string;
+      }
+    ) => {
       await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
         cvFileName: payload.cvFileName.slice(0, 160),
         cvStoragePath: payload.cvStoragePath.slice(0, 300),
@@ -365,29 +380,32 @@ export async function replaceUserCV(
       });
     });
 
-  await updateFn(input.uid, {
-    cvFileName: uploaded.fileName,
-    cvStoragePath: uploaded.storagePath,
-    cvSha256: uploaded.sha256,
-  });
-
-  let oldCvDeleted = false;
+  try {
+    await updateFn(input.uid, {
+      cvFileName: uploaded.fileName,
+      cvStoragePath: uploaded.storagePath,
+      cvSha256: uploaded.sha256,
+    });
+  } catch (error) {
+    if (isOwnedPath(uploaded.storagePath)) {
+      try {
+        await deleteFn(uploaded.storagePath);
+      } catch {
+        // Preserve the original Firestore error.
+      }
+    }
+    throw error;
+  }
   const prevPath = (input.previousStoragePath || '').trim();
-  if (
-    prevPath &&
-    prevPath !== uploaded.storagePath &&
-    prevPath.startsWith(`cvs/${input.uid}/`)
-  ) {
-    const deleteFn =
-      deps.deleteStoragePath ?? (async (targetPath: string) => deleteObject(ref(storage, targetPath)));
+  let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
+
+  if (prevPath && prevPath !== uploaded.storagePath && isOwnedPath(prevPath)) {
     try {
       await deleteFn(prevPath);
       oldCvDeleted = true;
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      if (code !== 'storage/object-not-found') {
-        oldCvDeleted = false;
-      }
+      oldCvDeleted = code === 'storage/object-not-found';
     }
   }
 
@@ -395,6 +413,8 @@ export async function replaceUserCV(
     ...uploaded,
     oldCvDeleted,
   };
+}
+
 }
 
 export async function downloadUserCVBlob(storagePath: string): Promise<Blob> {
