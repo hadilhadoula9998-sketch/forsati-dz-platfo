@@ -18,7 +18,7 @@ import {
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { deleteObject, getBlob, ref, uploadBytes } from 'firebase/storage';
+import { deleteObject, getBlob, ref } from 'firebase/storage';
 import { auth, db, storage, signOut, OperationType, handleFirestoreError } from './firebase';
 import { CVValidationError, validateCVFile, type CVValidationErrorCode } from './fileValidation';
 import type { FraudCheckResult } from './matching';
@@ -258,18 +258,25 @@ export async function updateProfessionalProfile(
   }
 }
 
+
 export async function uploadUserCV(
   uid: string,
   file: File
 ): Promise<{ fileName: string; storagePath: string; sha256: string }> {
   const clientValidated = await validateCVFile(file);
   const currentUser = auth.currentUser;
-  if (!currentUser || currentUser.uid !== uid || !currentUser.emailVerified) {
+
+  if (
+    !currentUser ||
+    currentUser.uid !== uid ||
+    !currentUser.emailVerified
+  ) {
     throw new Error('AUTH_VERIFICATION_REQUIRED');
   }
 
   const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/cv/validate', {
+
+  const res = await fetch('/api/cv/upload', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
@@ -282,12 +289,14 @@ export async function uploadUserCV(
 
   if (!res.ok) {
     let errorCode = '';
+
     try {
       const errBody = (await res.json()) as { error?: string };
       errorCode = errBody.error || '';
     } catch {
       errorCode = '';
     }
+
     if (
       errorCode === 'EMPTY_FILE' ||
       errorCode === 'FILE_TOO_LARGE' ||
@@ -296,32 +305,36 @@ export async function uploadUserCV(
     ) {
       throw new CVValidationError(errorCode as CVValidationErrorCode);
     }
-    throw new Error(errorCode || `SERVER_CV_VALIDATION_FAILED:${res.status}`);
+
+    throw new Error(
+      errorCode || `SERVER_CV_UPLOAD_FAILED:${res.status}`
+    );
   }
 
-  const serverValidated = (await res.json()) as {
-    valid: boolean;
-    cleanName: string;
-    mimeType: string;
+  const uploaded = (await res.json()) as {
+    success: boolean;
+    fileName: string;
+    storagePath: string;
     sha256: string;
   };
-  if (!serverValidated.valid || !serverValidated.cleanName) {
-    throw new CVValidationError('INVALID_FILE_SIGNATURE');
+
+  if (
+    !uploaded.success ||
+    !uploaded.fileName ||
+    !uploaded.storagePath ||
+    !uploaded.sha256
+  ) {
+    throw new Error('INVALID_SERVER_CV_UPLOAD_RESPONSE');
   }
 
-  const storagePath = `cvs/${uid}/${Date.now()}_${serverValidated.cleanName}`;
-  const storageRef = ref(storage, storagePath);
-  await uploadBytes(storageRef, file, {
-    contentType: serverValidated.mimeType,
-    customMetadata: {
-      sha256: serverValidated.sha256,
-    },
-  });
+  if (!uploaded.storagePath.startsWith(`cvs/${uid}/`)) {
+    throw new Error('INVALID_SERVER_CV_STORAGE_PATH');
+  }
 
   return {
-    fileName: serverValidated.cleanName,
-    storagePath,
-    sha256: serverValidated.sha256,
+    fileName: uploaded.fileName,
+    storagePath: uploaded.storagePath,
+    sha256: uploaded.sha256,
   };
 }
 

@@ -188,6 +188,106 @@ describe('Server CV validation, Auth, Rate Limiting, Headers & Account Deletion 
     expect(((await largeRes.json()) as { error: string }).error).toBe('FILE_TOO_LARGE');
   });
 
+it('uploads CV through the Storage emulator and handles IAM denial', async () => {
+  const previousHost = process.env.FIREBASE_STORAGE_EMULATOR_HOST;
+  process.env.FIREBASE_STORAGE_EMULATOR_HOST = '127.0.0.1:9199';
+
+  const realFetch = globalThis.fetch;
+  let storageStatus = 200;
+  const storageCalls: Array<{ url: string; init?: RequestInit }> = [];
+
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+
+    if (url.includes('/upload/storage/v1/')) {
+      storageCalls.push({ url, init });
+      return new Response('{}', { status: storageStatus });
+    }
+
+    return realFetch(input, init);
+  });
+
+  try {
+    const token = makeEmulatorJwt({ sub: 'cv_upload_test_user' });
+    const pdfBytes = new TextEncoder().encode('%PDF-1.7\nFORSATI TEST');
+
+    const headers = {
+      'Content-Type': 'application/octet-stream',
+      Authorization: `Bearer ${token}`,
+      'x-cv-filename': 'test-cv.pdf',
+      'x-cv-mimetype': ALLOWED_CV_MIME_TYPES.pdf,
+    };
+
+    const unauth = await realFetch(`${baseUrl}/api/cv/upload`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'x-cv-filename': 'test-cv.pdf',
+        'x-cv-mimetype': ALLOWED_CV_MIME_TYPES.pdf,
+      },
+      body: pdfBytes,
+    });
+    expect(unauth.status).toBe(401);
+
+    const invalid = await realFetch(`${baseUrl}/api/cv/upload`, {
+      method: 'POST',
+      headers,
+      body: new TextEncoder().encode('not a PDF'),
+    });
+    expect(invalid.status).toBe(400);
+    expect(storageCalls).toHaveLength(0);
+
+    const success = await realFetch(`${baseUrl}/api/cv/upload`, {
+      method: 'POST',
+      headers,
+      body: pdfBytes,
+    });
+
+    expect(success.status).toBe(201);
+
+    const result = await success.json() as {
+      success: boolean;
+      fileName: string;
+      storagePath: string;
+      sha256: string;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.fileName).toBe('test-cv.pdf');
+    expect(result.storagePath).toMatch(/^cvs\/cv_upload_test_user\//);
+    expect(result.sha256).toBe(
+      crypto.createHash('sha256').update(pdfBytes).digest('hex')
+    );
+
+    expect(storageCalls).toHaveLength(1);
+    expect(storageCalls[0].url).toContain('/upload/storage/v1/');
+    expect(storageCalls[0].url).toContain('uploadType=media');
+    expect((storageCalls[0].init?.headers as Record<string, string>).Authorization)
+      .toBe('Bearer owner');
+
+    storageStatus = 403;
+
+    const denied = await realFetch(`${baseUrl}/api/cv/upload`, {
+      method: 'POST',
+      headers,
+      body: pdfBytes,
+    });
+
+    expect(denied.status).toBe(503);
+    expect(await denied.json()).toEqual({
+      error: 'STORAGE_IAM_DENIED',
+    });
+  } finally {
+    fetchSpy.mockRestore();
+
+    if (previousHost === undefined) {
+      delete process.env.FIREBASE_STORAGE_EMULATOR_HOST;
+    } else {
+      process.env.FIREBASE_STORAGE_EMULATOR_HOST = previousHost;
+    }
+  }
+});
+
   it('requires verified Firebase auth and blocks fraudulent/invalid listings on /api/fraud-check', async () => {
     const unauthFraud = await fetch(`${baseUrl}/api/fraud-check`, {
       method: 'POST',
