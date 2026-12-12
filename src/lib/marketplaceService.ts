@@ -437,33 +437,6 @@ export async function runServerFraudCheck(input: {
   }
   return (await res.json()) as FraudCheckResult;
 }
-
-  const prevPath = (input.previousStoragePath || '').trim();
-  let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
-
-  if (prevPath && prevPath !== uploaded.storagePath && isOwnedPath(prevPath)) {
-    try {
-      await deleteFn(prevPath);
-      oldCvDeleted = true;
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      oldCvDeleted = code === 'storage/object-not-found';
-    }
-  }
-
-  return {
-    ...uploaded,
-    oldCvDeleted,
-  };
-}
-
-export async function downloadUserCVBlob(storagePath: string): Promise<Blob> {
-  if (!storagePath || !storagePath.startsWith('cvs/')) {
-    throw new Error('INVALID_CV_PATH');
-  }
-  return getBlob(ref(storage, storagePath));
-}
-
 export async function runServerFraudCheck(input: {
   kind: 'job' | 'service';
   title: string;
