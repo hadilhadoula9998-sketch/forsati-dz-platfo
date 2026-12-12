@@ -379,23 +379,65 @@ export async function replaceUserCV(
         updatedAt: serverTimestamp(),
       });
     });
+  await updateFn(input.uid, {
+    cvFileName: uploaded.fileName,
+    cvStoragePath: uploaded.storagePath,
+    cvSha256: uploaded.sha256,
+  });
+  const prevPath = (input.previousStoragePath || '').trim();
+  let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
 
-  try {
-    await updateFn(input.uid, {
-      cvFileName: uploaded.fileName,
-      cvStoragePath: uploaded.storagePath,
-      cvSha256: uploaded.sha256,
-    });
-  } catch (error) {
-    if (isOwnedPath(uploaded.storagePath)) {
-      try {
-        await deleteFn(uploaded.storagePath);
-      } catch {
-        // Preserve the original Firestore error.
-      }
+  if (prevPath && prevPath !== uploaded.storagePath && isOwnedPath(prevPath)) {
+    try {
+      await deleteFn(prevPath);
+      oldCvDeleted = true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      oldCvDeleted = code === 'storage/object-not-found';
     }
-    throw error;
   }
+
+  return {
+    ...uploaded,
+    oldCvDeleted,
+  };
+}
+
+export async function downloadUserCVBlob(storagePath: string): Promise<Blob> {
+  if (!storagePath || !storagePath.startsWith('cvs/')) {
+    throw new Error('INVALID_CV_PATH');
+  }
+  return getBlob(ref(storage, storagePath));
+}
+
+export async function runServerFraudCheck(input: {
+  kind: 'job' | 'service';
+  title: string;
+  description: string;
+  existingTitles: string[];
+  salaryMinDzd?: number;
+  salaryMaxDzd?: number;
+  priceDzd?: number;
+}): Promise<FraudCheckResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error('AUTH_VERIFICATION_REQUIRED');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/fraud-check', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(`FRAUD_CHECK_UNAVAILABLE:${res.status}`);
+  }
+  return (await res.json()) as FraudCheckResult;
+}
+
   const prevPath = (input.previousStoragePath || '').trim();
   let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
 
