@@ -437,34 +437,6 @@ export async function runServerFraudCheck(input: {
   }
   return (await res.json()) as FraudCheckResult;
 }
-export async function runServerFraudCheck(input: {
-  kind: 'job' | 'service';
-  title: string;
-  description: string;
-  existingTitles: string[];
-  salaryMinDzd?: number;
-  salaryMaxDzd?: number;
-  priceDzd?: number;
-}): Promise<FraudCheckResult> {
-  const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) {
-    throw new Error('AUTH_VERIFICATION_REQUIRED');
-  }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/fraud-check', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) {
-    throw new Error(`FRAUD_CHECK_UNAVAILABLE:${res.status}`);
-  }
-  return (await res.json()) as FraudCheckResult;
-}
-
 // ==================== JOBS & COMPANIES ====================
 export async function listActiveJobs(): Promise<JobDoc[]> {
   try {
@@ -476,7 +448,6 @@ export async function listActiveJobs(): Promise<JobDoc[]> {
     handleFirestoreError(error, OperationType.LIST, 'jobs');
   }
 }
-
 export async function listEmployerJobs(uid: string): Promise<JobDoc[]> {
   try {
     const q = query(collection(db, 'jobs'), where('employerId', '==', uid), limit(50));
