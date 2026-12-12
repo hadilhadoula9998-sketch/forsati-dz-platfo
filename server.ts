@@ -2775,6 +2775,148 @@ expressApp.post(
     }
   }
 );
+expressApp.post(
+  '/api/cv/upload',
+  preAuthIpRateLimiter,
+  requireVerifiedFirebaseUser,
+  requireEligibleFirebaseUser,
+  cvRateLimiter,
+  express.raw({
+    type: 'application/octet-stream',
+    limit: MAX_CV_SIZE_BYTES + 1024,
+  }),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const rawName = req.headers['x-cv-filename'];
+    const rawMime = req.headers['x-cv-mimetype'];
+
+    let fileName = '';
+
+    try {
+      fileName = decodeURIComponent(
+        typeof rawName === 'string' ? rawName : ''
+      );
+    } catch {
+      res.status(400).json({ error: 'INVALID_FILE_TYPE' });
+      return;
+    }
+
+    const mimeType =
+      typeof rawMime === 'string' ? rawMime.trim() : '';
+
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'EMPTY_FILE' });
+      return;
+    }
+
+    const authUser = req.authUser;
+
+    if (!authUser?.uid) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+
+    const bytes = new Uint8Array(
+      req.body.buffer,
+      req.body.byteOffset,
+      req.body.byteLength
+    );
+
+    let validated: ReturnType<typeof validateCVBuffer>;
+
+    try {
+      validated = validateCVBuffer({
+        name: fileName,
+        mimeType,
+        bytes,
+      });
+    } catch (err) {
+      if (err instanceof CVValidationError) {
+        res
+          .status(err.code === 'FILE_TOO_LARGE' ? 413 : 400)
+          .json({ error: err.code });
+        return;
+      }
+
+      res.status(400).json({
+        error: 'INVALID_FILE_SIGNATURE',
+      });
+      return;
+    }
+
+    const sha256 = crypto
+      .createHash('sha256')
+      .update(bytes)
+      .digest('hex');
+
+    const storagePath =
+      `cvs/${authUser.uid}/${Date.now()}_${crypto.randomUUID()}_${validated.cleanName}`;
+
+    const emulatorHost =
+      process.env.FIREBASE_STORAGE_EMULATOR_HOST?.trim();
+
+    try {
+      const token = emulatorHost
+        ? 'owner'
+        : await getServerServiceAccountAccessToken();
+
+      if (!token) {
+        res.status(503).json({
+          error: 'STORAGE_CREDENTIALS_UNAVAILABLE',
+        });
+        return;
+      }
+
+      const baseUrl = emulatorHost
+        ? `http://${emulatorHost}`
+        : 'https://storage.googleapis.com';
+
+      const uploadUrl =
+        `${baseUrl}/upload/storage/v1/b/${encodeURIComponent(FIREBASE_STORAGE_BUCKET)}/o` +
+        `?uploadType=media&name=${encodeURIComponent(storagePath)}`;
+
+      const uploadBody = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(uploadBody).set(bytes);
+
+      const uploadResponse = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': validated.mimeType,
+        },
+        body: uploadBody,
+        signal: AbortSignal.timeout(30000),
+      });
+
+      if (!uploadResponse.ok) {
+        if (
+          uploadResponse.status === 401 ||
+          uploadResponse.status === 403
+        ) {
+          res.status(503).json({
+            error: 'STORAGE_IAM_DENIED',
+          });
+          return;
+        }
+
+        res.status(502).json({
+          error: 'STORAGE_UPLOAD_FAILED',
+        });
+        return;
+      }
+
+      res.status(201).json({
+        success: true,
+        fileName: validated.cleanName,
+        storagePath,
+        sha256,
+      });
+    } catch {
+      res.status(503).json({
+        error: 'STORAGE_SERVICE_UNAVAILABLE',
+      });
+    }
+  }
+);
 
 expressApp.post(
   '/api/fraud-check',
