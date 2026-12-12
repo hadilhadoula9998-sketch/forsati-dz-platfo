@@ -342,6 +342,7 @@ export interface ReplaceUserCVDeps {
  * removes the previous Storage object so a failed upload or Firestore write never
  * leaves the user without an active CV.
  */
+
 export async function replaceUserCV(
   input: {
     uid: string;
@@ -355,7 +356,14 @@ export async function replaceUserCV(
 
   const updateFn =
     deps.updatePrivateCvDoc ??
-    (async (uid: string, payload: { cvFileName: string; cvStoragePath: string; cvSha256: string }) => {
+    (async (
+      uid: string,
+      payload: {
+        cvFileName: string;
+        cvStoragePath: string;
+        cvSha256: string;
+      }
+    ) => {
       await updateDoc(doc(db, 'users', uid, 'private', 'info'), {
         cvFileName: payload.cvFileName.slice(0, 160),
         cvStoragePath: payload.cvStoragePath.slice(0, 300),
@@ -365,28 +373,50 @@ export async function replaceUserCV(
       });
     });
 
-  await updateFn(input.uid, {
-    cvFileName: uploaded.fileName,
-    cvStoragePath: uploaded.storagePath,
-    cvSha256: uploaded.sha256,
-  });
+  try {
+    await updateFn(input.uid, {
+      cvFileName: uploaded.fileName,
+      cvStoragePath: uploaded.storagePath,
+      cvSha256: uploaded.sha256,
+    });
+  } catch (error) {
+    if (uploaded.storagePath.startsWith(`cvs/${input.uid}/`)) {
+      const cleanupFn =
+        deps.deleteStoragePath ??
+        (async (targetPath: string) =>
+          deleteObject(ref(storage, targetPath)));
 
-  let oldCvDeleted = false;
+      try {
+        await cleanupFn(uploaded.storagePath);
+      } catch (cleanupError) {
+        console.warn(
+          'Failed to clean up newly uploaded CV:',
+          cleanupError
+        );
+      }
+    }
+
+    throw error;
+  }
+
   const prevPath = (input.previousStoragePath || '').trim();
-  if (
-    prevPath &&
-    prevPath !== uploaded.storagePath &&
-    prevPath.startsWith(`cvs/${input.uid}/`)
-  ) {
-    const deleteFn =
-      deps.deleteStoragePath ?? (async (targetPath: string) => deleteObject(ref(storage, targetPath)));
-    try {
-      await deleteFn(prevPath);
-      oldCvDeleted = true;
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code !== 'storage/object-not-found') {
-        oldCvDeleted = false;
+  let oldCvDeleted = !prevPath || prevPath === uploaded.storagePath;
+
+  if (prevPath && prevPath !== uploaded.storagePath) {
+    if (!prevPath.startsWith(`cvs/${input.uid}/`)) {
+      oldCvDeleted = false;
+    } else {
+      const deleteFn =
+        deps.deleteStoragePath ??
+        (async (targetPath: string) =>
+          deleteObject(ref(storage, targetPath)));
+
+      try {
+        await deleteFn(prevPath);
+        oldCvDeleted = true;
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        oldCvDeleted = code === 'storage/object-not-found';
       }
     }
   }
