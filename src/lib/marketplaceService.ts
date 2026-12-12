@@ -393,7 +393,7 @@ export async function replaceUserCV(
       oldCvDeleted = true;
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
-      oldCvDeleted = code === 'storage/object-not-found';
+      oldCvDeleted = false;
     }
   }
 
