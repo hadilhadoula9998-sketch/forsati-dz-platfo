@@ -47,7 +47,17 @@ export const Navbar: React.FC = () => {
     { id: 'messages', label: t.nav.messages },
   ];
 
-  const handleEnablePush = async () => {
+  const result = await enableWebPush((payload) => {
+  if (Notification.permission !== 'granted') return;
+
+  const title = payload.notification?.title || 'FORSATI DZ';
+  const body = payload.notification?.body || '';
+
+  new Notification(title, {
+    body,
+    icon: '/pwa-192x192.png',
+  });
+});
     if (pushBusy) return;
     setPushBusy(true);
     setPushStatus('idle');
