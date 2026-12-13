@@ -72,7 +72,6 @@ export const Navbar: React.FC = () => {
       setPushBusy(false);
     }
   };
-});
     if (pushBusy) return;
     setPushBusy(true);
     setPushStatus('idle');
