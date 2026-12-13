@@ -47,16 +47,31 @@ export const Navbar: React.FC = () => {
     { id: 'messages', label: t.nav.messages },
   ];
 
-  const result = await enableWebPush((payload) => {
-  if (Notification.permission !== 'granted') return;
+  const handleEnablePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushStatus('idle');
 
-  const title = payload.notification?.title || 'FORSATI DZ';
-  const body = payload.notification?.body || '';
+    try {
+      const result = await enableWebPush((payload) => {
+        if (Notification.permission !== 'granted') return;
 
-  new Notification(title, {
-    body,
-    icon: '/pwa-192x192.png',
-  });
+        const title = payload.notification?.title || 'FORSATI DZ';
+        const body = payload.notification?.body || '';
+
+        new Notification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+        });
+      });
+
+      setPushStatus(result);
+    } catch {
+      setPushStatus('error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 });
     if (pushBusy) return;
     setPushBusy(true);
