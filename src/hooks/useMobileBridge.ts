@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import type { ActiveTab } from '../context/AppContext';
+import { registerPushToken } from '../lib/pushTokenApi';
 
 interface CapacitorPluginHandle {
   remove: () => Promise<void> | void;
@@ -11,8 +12,8 @@ interface CapacitorGlobal {
   Plugins?: {
     App?: {
       addListener: (
-        event: 'backButton' | 'appUrlOpen',
-        cb: (data: { canGoBack?: boolean; url?: string }) => void
+        event: 'backButton' | 'appUrlOpen' | 'registration',
+        cb: (data: { canGoBack?: boolean; url?: string; value?: string }) => void
       ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
       exitApp?: () => Promise<void>;
     };
@@ -20,6 +21,7 @@ interface CapacitorGlobal {
       checkPermissions: () => Promise<{ receive: string }>;
       requestPermissions: () => Promise<{ receive: string }>;
       register: () => Promise<void>;
+      addListener: (event: 'registration', cb: (token: { value: string }) => void) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
     };
   };
 }
@@ -83,7 +85,17 @@ export async function registerNativePushIfAvailable(): Promise<'granted' | 'deni
   const perm = await push.checkPermissions();
   const status = perm.receive === 'granted' ? perm : await push.requestPermissions();
   if (status.receive !== 'granted') return 'denied';
-  await push.register();
+  const registrationListener = await push.addListener('registration', ({ value }) => {
+    if (typeof value === 'string' && value.length > 0) {
+      void registerPushToken(value, window.Capacitor?.getPlatform?.() === 'ios' ? 'ios' : 'android').catch(() => {});
+    }
+  });
+  try {
+    await push.register();
+  } catch (error) {
+    await registrationListener.remove();
+    throw error;
+  }
   return 'granted';
 }
 
