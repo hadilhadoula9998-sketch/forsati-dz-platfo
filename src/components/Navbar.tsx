@@ -72,19 +72,6 @@ export const Navbar: React.FC = () => {
       setPushBusy(false);
     }
   };
-    if (pushBusy) return;
-    setPushBusy(true);
-    setPushStatus('idle');
-    try {
-      const result = await enableWebPush();
-      setPushStatus(result);
-    } catch {
-      setPushStatus('error');
-    } finally {
-      setPushBusy(false);
-    }
-  };
-
   const handleSignOut = async () => {
     await signOut(auth);
     setActiveTab('home');
