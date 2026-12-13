@@ -756,7 +756,7 @@ export async function getServerServiceAccountAccessToken(
           JSON.stringify({
             iss: clientEmail,
             scope:
-              'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write',
+              'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write https://www.googleapis.com/auth/firebase.messaging',
             aud: tokenUri,
             iat: nowSec,
             exp: nowSec + 3600,
@@ -2541,6 +2541,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
     trustedProxyHops,
   });
 
+  const pushTokenRateLimiter = createRateLimiter({
+    store: rateLimitStore,
+    windowMs: 60_000,
+    maxRequests: 30,
+    keyPrefix: 'push_token',
+    useAuthUid: true,
+    trustedProxyHops,
+  });
+
   const deleteAccountRateLimiter = createRateLimiter({
     store: rateLimitStore,
     windowMs: 15 * 60_000,
@@ -2549,6 +2558,118 @@ export function createApp(options: CreateAppOptions = {}): Express {
     useAuthUid: false,
     trustedProxyHops,
   });
+
+  const pushTokenDocumentUrl = (uid: string, tokenId: string) =>
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(uid)}/tokens/${encodeURIComponent(tokenId)}`;
+
+  expressApp.post(
+    '/api/push/register',
+    preAuthIpRateLimiter,
+    requireVerifiedFirebaseUser,
+    pushTokenRateLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.authUser?.uid;
+      const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      const platform = req.body?.platform;
+      if (!uid) {
+        res.status(401).json({ error: 'AUTH_REQUIRED' });
+        return;
+      }
+      if (!token || token.length > 4096 || !['web', 'android', 'ios'].includes(platform)) {
+        res.status(400).json({ error: 'INVALID_PUSH_TOKEN' });
+        return;
+      }
+
+      const tokenId = crypto.createHash('sha256').update(token).digest('hex');
+      try {
+        const accessToken = await getServerServiceAccountAccessToken();
+        if (!accessToken) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const documentUrl = pushTokenDocumentUrl(uid, tokenId);
+        const documentBody = {
+          fields: {
+            token: { stringValue: token },
+            platform: { stringValue: platform },
+            updatedAt: { timestampValue: new Date().toISOString() },
+          },
+        };
+        const headers = {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        };
+        const createUrl = `${documentUrl.slice(0, documentUrl.lastIndexOf('/'))}?documentId=${encodeURIComponent(tokenId)}`;
+        const createResponse = await fetch(createUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(documentBody),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (createResponse.ok) {
+          res.status(201).json({ success: true });
+          return;
+        }
+        if (createResponse.status !== 409) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const updateUrl = `${documentUrl}?updateMask.fieldPaths=token&updateMask.fieldPaths=platform&updateMask.fieldPaths=updatedAt`;
+        const updateResponse = await fetch(updateUrl, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(documentBody),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!updateResponse.ok) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        res.json({ success: true });
+      } catch {
+        res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+      }
+    }
+  );
+
+  expressApp.post(
+    '/api/push/unregister',
+    preAuthIpRateLimiter,
+    requireVerifiedFirebaseUser,
+    pushTokenRateLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.authUser?.uid;
+      const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      if (!uid) {
+        res.status(401).json({ error: 'AUTH_REQUIRED' });
+        return;
+      }
+      if (!token || token.length > 4096) {
+        res.status(400).json({ error: 'INVALID_PUSH_TOKEN' });
+        return;
+      }
+      const tokenId = crypto.createHash('sha256').update(token).digest('hex');
+      try {
+        const accessToken = await getServerServiceAccountAccessToken();
+        if (!accessToken) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const response = await fetch(pushTokenDocumentUrl(uid, tokenId), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok && response.status !== 404) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        res.json({ success: true });
+      } catch {
+        res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+      }
+    }
+  );
 
   expressApp.get('/api/health', (_req, res) => {
     res.json({
