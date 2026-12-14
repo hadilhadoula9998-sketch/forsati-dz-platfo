@@ -72,9 +72,10 @@ service cloud.firestore {
     }
 
     // ==================== VALIDATION HELPERS ====================
-    function isValidAdminDoc(data) {
+    function isValidAdminDoc(data, adminId) {
       return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid == adminId &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
         (!('grantedBy' in data) || (data.grantedBy is string && data.grantedBy.size() <= 128)) &&
@@ -259,7 +260,10 @@ service cloud.firestore {
         (!('contextId' in data) || (data.contextId is string && data.contextId.size() <= 128)) &&
         (!('contextTitle' in data) || (data.contextTitle is string && data.contextTitle.size() <= 160)) &&
         data.lastMessage is string && data.lastMessage.size() <= 500 &&
-        data.unreadBy is list && data.unreadBy.size() <= 2 &&
+        data.unreadBy is list &&
+        data.unreadBy.size() <= 2 &&
+        data.unreadBy.hasOnly(data.participantIds) &&
+        (data.unreadBy.size() < 2 || data.unreadBy[0] != data.unreadBy[1]) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -361,7 +365,7 @@ service cloud.firestore {
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(adminId) && isAdmin() && isValidAdminDoc(incoming()) && incoming().createdAt == request.time;
+      allow create: if isValidId(adminId) && isAdmin() && isValidAdminDoc(incoming(), adminId) && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(adminId) && isAdmin() && adminId != request.auth.uid;
     }

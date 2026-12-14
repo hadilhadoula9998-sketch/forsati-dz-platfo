@@ -399,6 +399,29 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
         })
       );
 
+      const bootstrappedAdminDb = testEnv
+        .authenticatedContext('boot_admin_uid', {
+          email: BOOTSTRAPPED_ADMIN_EMAIL,
+          email_verified: true,
+        })
+        .firestore();
+
+      // The admin document UID must match its document ID.
+      await assertFails(
+        bootstrappedAdminDb.collection('admins').doc('admin_doc_mismatch').set({
+          uid: 'different_admin_uid',
+          email: 'admin@example.dz',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+      await assertSucceeds(
+        bootstrappedAdminDb.collection('admins').doc('matching_admin_uid').set({
+          uid: 'matching_admin_uid',
+          email: 'admin@example.dz',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        })
+      );
+
       await assertFails(
         attackerDb.collection('users').doc('attacker_uid').set({
           uid: 'attacker_uid',
