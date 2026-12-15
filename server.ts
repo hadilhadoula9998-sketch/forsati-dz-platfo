@@ -722,6 +722,51 @@ function toBase64Url(input: Buffer | string): string {
 }
 
 /**
+ * Narrowly scoped FCM OAuth credentials, separate from Firestore credentials.
+ */
+export async function getServerFcmAccessToken(
+  fetchImpl: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string> {
+  const rawJson = env.FIREBASE_FCM_SERVICE_ACCOUNT_JSON?.trim();
+  if (!rawJson) return '';
+  try {
+    const creds = JSON.parse(rawJson) as { client_email?: string; private_key?: string; token_uri?: string };
+    const clientEmail = creds.client_email?.trim() || '';
+    const privateKey = creds.private_key?.replace(/\\n/g, '\n') || '';
+    const tokenUri = creds.token_uri?.trim() || 'https://oauth2.googleapis.com/token';
+    if (!clientEmail || !privateKey) return '';
+    const scope = 'https://www.googleapis.com/auth/firebase.messaging';
+    const cacheKey = `fcm:${clientEmail}:${tokenUri}:${scope}`;
+    if (cachedSaOAuthToken && cachedSaOAuthToken.cacheKey === cacheKey && Date.now() < cachedSaOAuthToken.expiresAtMs) return cachedSaOAuthToken.token;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const headerSeg = toBase64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claimSeg = toBase64Url(JSON.stringify({ iss: clientEmail, scope, aud: tokenUri, iat: nowSec, exp: nowSec + 3600 }));
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(`${headerSeg}.${claimSeg}`);
+    signer.end();
+    const assertion = `${headerSeg}.${claimSeg}.${toBase64Url(signer.sign(privateKey))}`;
+    const tokenResp = await fetchImpl(tokenUri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }).toString(),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!tokenResp.ok) return '';
+    const tokData = await tokenResp.json() as { access_token?: string; expires_in?: number };
+    if (!tokData.access_token) return '';
+    cachedSaOAuthToken = {
+      cacheKey,
+      token: tokData.access_token,
+      expiresAtMs: Date.now() + Math.max(60, Number(tokData.expires_in || 3600) - 60) * 1000,
+    };
+    return tokData.access_token;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Resolves a server-side Google OAuth2 access token either from an explicit
  * `FIREBASE_SERVICE_ACCOUNT_JSON` environment secret (for Render/external hosts)
  * or from the GCP instance metadata server when running on Cloud Run (`K_SERVICE`).
@@ -2697,16 +2742,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
       }
 
       try {
-        const accessToken = await getServerServiceAccountAccessToken();
-        if (!accessToken) {
+        const firestoreAccessToken = await getServerServiceAccountAccessToken();
+        if (!firestoreAccessToken) {
           res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
           return;
         }
-        const headers = { Authorization: `Bearer ${accessToken}` };
+        const firestoreHeaders = { Authorization: `Bearer ${firestoreAccessToken}` };
         const notificationUrl =
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/notifications/${encodeURIComponent(notificationId)}`;
         const notificationResponse = await fetch(notificationUrl, {
-          headers,
+          headers: firestoreHeaders,
           signal: AbortSignal.timeout(8000),
         });
         if (notificationResponse.status === 404) {
@@ -2759,6 +2804,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
           moderation: 'لديك إشعار من إدارة فرصتي',
           system: 'إشعار جديد من فرصتي',
         };
+        const fcmAccessToken = await getServerFcmAccessToken();
+        if (!fcmAccessToken) {
+          res.status(503).json({ error: 'PUSH_SENDER_UNAVAILABLE' });
+          return;
+        }
+        const fcmHeaders = { Authorization: `Bearer ${fcmAccessToken}`, 'Content-Type': 'application/json' };
         let sent = 0;
         let failed = 0;
         for (const tokenDoc of tokenDocs) {
@@ -2771,7 +2822,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
             `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/messages:send`,
             {
               method: 'POST',
-              headers: { ...headers, 'Content-Type': 'application/json' },
+              headers: fcmHeaders,
               body: JSON.stringify({
                 message: {
                   token,
@@ -2788,7 +2839,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
             sent += 1;
           } else {
             failed += 1;
-            if (fcmResponse.status === 404 || fcmResponse.status === 400) {
+            const fcmError = await fcmResponse.clone().json().catch(() => null) as {
+              error?: { details?: Array<{ '@type'?: string; errorCode?: string }> };
+            } | null;
+            const isConfirmedUnregistered = fcmResponse.status === 404 &&
+              fcmError?.error?.details?.some((detail) =>
+                detail['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError' &&
+                detail.errorCode === 'UNREGISTERED'
+              ) === true;
+            if (isConfirmedUnregistered) {
               const docName = tokenDoc.name || '';
               if (docName.startsWith('projects/')) {
                 await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
