@@ -2781,6 +2781,98 @@ export function createApp(options: CreateAppOptions = {}): Express {
           return;
         }
 
+        // Durable per-notification dispatch lease. A completed dispatch is never sent again;
+        // an abandoned lease can be reclaimed after expiry. FCM itself is not exactly-once.
+        const dispatchUrl =
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushDispatches/${encodeURIComponent(notificationId)}`;
+        const leaseUntil = new Date(Date.now() + 120_000).toISOString();
+        const dispatchFields = {
+          senderId: { stringValue: senderId },
+          recipientId: { stringValue: recipientId },
+          state: { stringValue: 'processing' },
+          leaseUntil: { timestampValue: leaseUntil },
+          updatedAt: { timestampValue: new Date().toISOString() },
+        };
+        let dispatchUpdateTime = '';
+        const createDispatch = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushDispatches?documentId=${encodeURIComponent(notificationId)}`,
+          {
+            method: 'POST',
+            headers: { ...firestoreHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: dispatchFields }),
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        if (createDispatch.ok) {
+          const created = await createDispatch.json() as { updateTime?: string };
+          dispatchUpdateTime = created.updateTime || '';
+        } else if (createDispatch.status === 409) {
+          const existingResponse = await fetch(dispatchUrl, {
+            headers: firestoreHeaders,
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!existingResponse.ok) {
+            res.status(503).json({ error: 'PUSH_DISPATCH_STATE_UNAVAILABLE' });
+            return;
+          }
+          const existing = await existingResponse.json() as {
+            updateTime?: string;
+            fields?: Record<string, { stringValue?: string; timestampValue?: string }>;
+          };
+          const existingFields = existing.fields || {};
+          if (existingFields.senderId?.stringValue !== senderId ||
+              existingFields.recipientId?.stringValue !== recipientId) {
+            res.status(409).json({ error: 'PUSH_DISPATCH_CONFLICT' });
+            return;
+          }
+          if (existingFields.state?.stringValue === 'completed') {
+            res.json({ success: true, alreadyProcessed: true, sent: 0, failed: 0 });
+            return;
+          }
+          const currentLease = Date.parse(existingFields.leaseUntil?.timestampValue || '');
+          if (existingFields.state?.stringValue === 'processing' &&
+              Number.isFinite(currentLease) && currentLease > Date.now()) {
+            res.status(202).json({ success: true, alreadyProcessing: true });
+            return;
+          }
+          if (!existing.updateTime) {
+            res.status(503).json({ error: 'PUSH_DISPATCH_STATE_UNAVAILABLE' });
+            return;
+          }
+          const reclaimParams = new URLSearchParams();
+          reclaimParams.set('updateMask.fieldPaths', 'state');
+          reclaimParams.append('updateMask.fieldPaths', 'leaseUntil');
+          reclaimParams.append('updateMask.fieldPaths', 'updatedAt');
+          reclaimParams.set('currentDocument.updateTime', existing.updateTime);
+          const reclaimResponse = await fetch(`${dispatchUrl}?${reclaimParams.toString()}`, {
+            method: 'PATCH',
+            headers: { ...firestoreHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: {
+              state: { stringValue: 'processing' },
+              leaseUntil: { timestampValue: leaseUntil },
+              updatedAt: { timestampValue: new Date().toISOString() },
+            } }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (reclaimResponse.status === 409 || reclaimResponse.status === 412) {
+            res.status(202).json({ success: true, alreadyProcessing: true });
+            return;
+          }
+          if (!reclaimResponse.ok) {
+            res.status(503).json({ error: 'PUSH_DISPATCH_CLAIM_FAILED' });
+            return;
+          }
+          const reclaimed = await reclaimResponse.json() as { updateTime?: string };
+          dispatchUpdateTime = reclaimed.updateTime || '';
+        } else {
+          res.status(503).json({ error: 'PUSH_DISPATCH_CLAIM_FAILED' });
+          return;
+        }
+        if (!dispatchUpdateTime) {
+          res.status(503).json({ error: 'PUSH_DISPATCH_CLAIM_FAILED' });
+          return;
+        }
+
         const tokensUrl =
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(recipientId)}/tokens?pageSize=50`;
         const tokensResponse = await fetch(tokensUrl, {
@@ -2859,7 +2951,31 @@ export function createApp(options: CreateAppOptions = {}): Express {
             }
           }
         }
-        res.json({ success: true, sent, failed });
+        const finalState = failed === 0 ? 'completed' : 'retryable';
+        const finishParams = new URLSearchParams();
+        finishParams.set('updateMask.fieldPaths', 'state');
+        finishParams.append('updateMask.fieldPaths', 'sent');
+        finishParams.append('updateMask.fieldPaths', 'failed');
+        finishParams.append('updateMask.fieldPaths', 'leaseUntil');
+        finishParams.append('updateMask.fieldPaths', 'updatedAt');
+        finishParams.set('currentDocument.updateTime', dispatchUpdateTime);
+        const finishResponse = await fetch(`${dispatchUrl}?${finishParams.toString()}`, {
+          method: 'PATCH',
+          headers: { ...firestoreHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: {
+            state: { stringValue: finalState },
+            sent: { integerValue: String(sent) },
+            failed: { integerValue: String(failed) },
+            leaseUntil: { timestampValue: new Date().toISOString() },
+            updatedAt: { timestampValue: new Date().toISOString() },
+          } }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!finishResponse.ok) {
+          res.status(503).json({ error: 'PUSH_DISPATCH_FINALIZE_FAILED', sent, failed });
+          return;
+        }
+        res.json({ success: true, sent, failed, retryable: failed > 0 });
       } catch {
         res.status(503).json({ error: 'PUSH_SEND_FAILED' });
       }
