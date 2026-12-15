@@ -2784,7 +2784,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         const tokensUrl =
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(recipientId)}/tokens?pageSize=50`;
         const tokensResponse = await fetch(tokensUrl, {
-          headers,
+          headers: firestoreHeaders,
           signal: AbortSignal.timeout(8000),
         });
         if (!tokensResponse.ok && tokensResponse.status !== 404) {
