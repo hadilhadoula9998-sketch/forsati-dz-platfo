@@ -22,34 +22,46 @@
 
 ---
 
-## 2. Firebase Security & Deployment Checklist (Gated)
+## 2. Firebase Security & Render Deployment Checklist (Gated)
 
-**Release Gate:** Do **not** deploy rules or production builds until GitHub Actions workflow `.github/workflows/firebase-emulator-tests.yml` completes green (**22/22** Emulator tests passing on `demo-forsati-dz-rules`, **40/40** unit/HTTP tests, and **4/4** named-DB checks).
+**Current hosting:** Render Web Service `forsati-dz` (Free plan, Frankfurt), branch `main`, health check `/api/health`. Do not switch to Cloud Run or enable billing as part of this guide.
 
-1. Push repository changes to GitHub and verify **Firebase Emulator Security Tests** passes:
-   - `bun run lint` (`tsc --noEmit`)
-   - `./node_modules/.bin/eslint firestore.rules`
-   - `bun run test:named-db` (**4/4** named-DB equivalence checks)
-   - `bun run test` (**40/40** CV, fraud/salary, retention, account deletion, developer contact, and server HTTP security tests)
-   - `firebase --project demo-forsati-dz-rules emulators:exec --only auth,firestore,storage` (**22/22** Auth, Firestore, and Storage tests)
-2. Verify Firebase Console & Cloud IAM settings for `gen-lang-client-0135957083`:
-   - Enable Email/Password and Google Sign-In providers under **Authentication -> Sign-in method**.
-   - Add production web domain and Android/iOS redirect domains under **Authentication -> Settings -> Authorized domains**.
-   - Confirm Cloud Run runtime service account (`ais-sandbox@ais-europe-west3-4c7524cbea4a4.iam.gserviceaccount.com` or your production Cloud Run SA) holds **`roles/datastore.user`** on project `gen-lang-client-0135957083` so `FirestoreServerAccountDeletionStore`, `verifyUserFirestoreCleanup`, and `runReportsRetentionJob` operate durably across instances; then set `REQUIRE_SA_FIRESTORE_VERIFY=true`.
-   - Confirm Cloud Storage bucket `gen-lang-client-0135957083.firebasestorage.app` is provisioned with **Uniform Bucket-Level Access (UBLA)** enabled and a **Managed Folder** at `cvs/` scoped via a custom IAM role (`storage.objects.list`, `storage.objects.delete`, `storage.objects.get`) to the Cloud Run SA.
-   - Confirm server environment variables (`GEMINI_API_KEY` if AI matching enhancement is enabled, `PORT=3000`, `NODE_ENV=production`) are configured strictly server-side (never `VITE_*`).
-3. Deploy rules and indexes only after CI passes:
-   ```bash
-   firebase use gen-lang-client-0135957083
-   firebase deploy --only firestore:rules,storage
-   ```
-4. Build and start production web/API server:
-   ```bash
-   bun run build
-   NODE_ENV=production node server.ts
-   ```
+**CI release gate:** GitHub Actions must pass all of the following on the proposed commit:
+- TypeScript check: `bun run lint`
+- Firestore rules lint: `./node_modules/.bin/eslint firestore.rules`
+- Named Firestore database checks: `bun run test:named-db` (4 tests)
+- Unit/HTTP tests: `bun run test` (65 tests at the 2026-12-15 audit)
+- Auth, Firestore, Storage and messaging Emulator suite: `bun run test:emulator` (23 tests at the 2026-12-15 audit)
+- Production frontend build: `bun run build`
 
----
+Test counts are snapshots from the recorded CI run and may change as tests are added.
+
+### Firebase Console checks (manual; not proven by Emulator CI)
+For project `gen-lang-client-0135957083`:
+1. Verify Email/Password and Google sign-in providers in Firebase Authentication.
+2. Verify the production web domain is listed under Authentication authorized domains.
+3. Confirm the named Firestore database `ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7` is the database used by the app and that the deployed rules match `firestore.rules`.
+4. Confirm Storage bucket `gen-lang-client-0135957083.firebasestorage.app` exists and deployed rules match `storage.rules`.
+5. Verify FCM / Web Push configuration separately. A public VAPID key alone does not authorize server-side FCM sending.
+
+### Render environment and server capabilities
+- Keep the Render service on the Free plan; no billing account or Cloud Run migration is required for this hosting path.
+- `VITE_FIREBASE_VAPID_KEY` is a public build-time key; it is not a server credential.
+- `FIREBASE_SERVICE_ACCOUNT_JSON` enables server-side Firestore operations such as durable push-token registration and account-retention/deletion tasks. Without it, those server capabilities are unavailable or fall back to limited in-memory behavior where implemented.
+- `FIREBASE_FCM_SERVICE_ACCOUNT_JSON` is the separate server-side FCM sender credential. Without it, push delivery is unavailable; in-app notifications remain stored independently.
+- `GEMINI_API_KEY` is optional for enhanced AI matching; deterministic matching fallback remains available.
+- `APP_URL` and `ALLOWED_ORIGINS` are optional when the server can use Render's external URL and its configured origin behavior.
+- Never put service-account JSON, private keys, or API secrets in GitHub source files or browser-visible `VITE_*` variables. Do not paste credentials into chat.
+
+### Render release sequence (manual approval required)
+1. Review and merge the tested GitHub pull request into `main`.
+2. Confirm Render Auto-Deploy is enabled and the new deployment is healthy.
+3. Confirm the deployed commit SHA matches the merged `main` commit.
+4. Test `/api/health`, sign-in, account/profile loading, job and service workflows, CV operations, messaging, and in-app notifications with authorized test accounts.
+5. Test web push only after the server credentials and Firebase Web Push configuration are securely provisioned.
+6. Do not deploy Firebase rules to the live project until the live Firebase project settings and rule diffs have been independently checked.
+
+Production deployment and Firebase Console changes are separate release gates. Emulator success does not prove live project configuration or real-account end-to-end behavior.
 
 ## 3. Android Build Instructions (`dz.forsati.app`)
 
@@ -133,7 +145,7 @@
 | Service / Store | Purpose | Required Credentials (Never Commit) |
 | :--- | :--- | :--- |
 | **GitHub** | CI Emulator verification (`firebase-emulator-tests.yml`) | Repository access on `main` (uses zero Firebase secrets) |
-| **Firebase / Google Cloud** | Auth, Firestore (`ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7`), Storage, FCM | `firebase login` owner/admin auth, Cloud Run SA `roles/datastore.user` + `cvs/` IAM, `GEMINI_API_KEY` (server-side only), Android `google-services.json`, iOS `GoogleService-Info.plist` |
+| **Firebase / Google Cloud** | Auth, Firestore (`ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7`), Storage, FCM | `firebase login` owner/admin auth, server service account `roles/datastore.user` + `cvs/` IAM, `GEMINI_API_KEY` (server-side only), Android `google-services.json`, iOS `GoogleService-Info.plist` |
 | **Google Play Console** | Android `.aab` distribution | Play Developer account, upload keystore `.jks` + passwords |
 | **Apple Developer / App Store Connect** | iOS `.ipa` signing & distribution | Apple Developer membership, Distribution Certificate, Provisioning Profile, APNs `.p8` key |
 | **Production Web Host** | Hosting `server.ts` + HTTPS domain + `/.well-known/` links | HTTPS domain for App Links / Universal Links, `assetlinks.json`, `apple-app-site-association` |
