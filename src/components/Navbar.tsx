@@ -17,6 +17,7 @@ import { useApp, type ActiveTab } from '../context/AppContext';
 import { TRANSLATIONS } from '../data/i18n';
 import { auth, signOut } from '../lib/firebase';
 import { markNotificationRead } from '../lib/marketplaceService';
+import { enableWebPush } from '../lib/pushNotifications';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAControls';
 
@@ -33,6 +34,8 @@ export const Navbar: React.FC = () => {
   } = useApp();
   const t = TRANSLATIONS[lang];
   const [showNotifs, setShowNotifs] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState<'idle' | 'enabled' | 'denied' | 'unsupported' | 'error'>('idle');
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
@@ -44,6 +47,31 @@ export const Navbar: React.FC = () => {
     { id: 'messages', label: t.nav.messages },
   ];
 
+  const handleEnablePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushStatus('idle');
+
+    try {
+      const result = await enableWebPush((payload) => {
+        if (Notification.permission !== 'granted') return;
+
+        const title = payload.notification?.title || 'FORSATI DZ';
+        const body = payload.notification?.body || '';
+
+        new Notification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+        });
+      });
+
+      setPushStatus(result);
+    } catch {
+      setPushStatus('error');
+    } finally {
+      setPushBusy(false);
+    }
+  };
   const handleSignOut = async () => {
     await signOut(auth);
     setActiveTab('home');
@@ -178,6 +206,31 @@ export const Navbar: React.FC = () => {
 
             <div className="flex items-center gap-3 shrink-0">
               <PWAInstallButton lang={lang} />
+              {user && (
+                <div className="flex flex-col items-end gap-0.5">
+                  <button
+                    type="button"
+                    onClick={handleEnablePush}
+                    disabled={pushBusy || pushStatus === 'enabled'}
+                    className="px-2.5 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-700 hover:bg-teal-50 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {pushBusy
+                      ? (lang === 'ar' ? 'جارٍ التفعيل…' : 'Activation…')
+                      : pushStatus === 'enabled'
+                        ? (lang === 'ar' ? 'الإشعارات مفعّلة' : 'Notifications enabled')
+                        : (lang === 'ar' ? 'تفعيل إشعارات الهاتف' : 'Enable push notifications')}
+                  </button>
+                  {pushStatus !== 'idle' && pushStatus !== 'enabled' && (
+                    <span role="status" className="text-[10px] text-rose-600">
+                      {pushStatus === 'denied'
+                        ? (lang === 'ar' ? 'تم رفض الإذن' : 'Permission denied')
+                        : pushStatus === 'unsupported'
+                          ? (lang === 'ar' ? 'غير مدعوم على هذا المتصفح' : 'Not supported in this browser')
+                          : (lang === 'ar' ? 'تعذر التفعيل؛ تحقق من الإعدادات' : 'Could not enable; check configuration')}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {user && (
                 <div className="relative">

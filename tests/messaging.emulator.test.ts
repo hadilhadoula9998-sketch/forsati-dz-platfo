@@ -134,6 +134,20 @@ describe('Isolated Two-User Messaging Flow (Firebase Emulator: demo-forsati-dz-r
       })
     );
 
+    // Reject unreadBy entries that are not participants or contain duplicates.
+    await assertFails(
+      convRef1.update({
+        unreadBy: ['msg_outsider'],
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      })
+    );
+    await assertFails(
+      convRef1.update({
+        unreadBy: ['msg_user_2', 'msg_user_2'],
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+      })
+    );
+
     // User 2 reads message and marks conversation read (unreadBy -> [])
     const snapForUser2 = await assertSucceeds(
       convRef2.collection('messages').orderBy('createdAt', 'asc').get()

@@ -1099,6 +1099,25 @@ export async function createNotification(input: {
       payload.contextId = input.contextId.slice(0, 128);
     }
     await setDoc(doc(db, 'notifications', id), payload);
+
+    // Push delivery is best-effort; the in-app notification remains authoritative.
+    // Never include message text or notification body fields in the push request.
+    const currentUser = auth.currentUser;
+    if (currentUser && currentUser.uid === input.senderId && input.recipientId !== input.senderId) {
+      try {
+        const idToken = await currentUser.getIdToken();
+        await fetch('/api/push/send', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ notificationId: id }),
+        });
+      } catch {
+        // Push failures must not undo a successfully persisted in-app notification.
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `notifications/${id}`);
   }
