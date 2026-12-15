@@ -1893,6 +1893,13 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
           uid: 'reporter_uid',
           stage: 'completed',
         });
+        await db.collection('pushDispatches').doc('dispatch_locked_1').set({
+          senderId: 'reporter_uid',
+          recipientId: 'other_user_uid',
+          state: 'completed',
+          sent: 1,
+          failed: 0,
+        });
         await db.collection('accountDeletionLocks').doc('reporter_uid').set({
           uid: 'reporter_uid',
           ownerToken: 'srv_lock',
@@ -1938,6 +1945,16 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
       await assertFails(adminDb.collection('accountDeletionJobs').doc('job_locked_1').delete());
       await assertFails(reporterDb.collection('accountDeletionLocks').doc('reporter_uid').get());
       await assertFails(adminDb.collection('accountDeletionLocks').doc('reporter_uid').delete());
+      // Push dispatch state is private even to authenticated users and the bootstrapped admin.
+      await assertFails(reporterDb.collection('pushDispatches').doc('dispatch_locked_1').get());
+      await assertFails(reporterDb.collection('pushDispatches').doc('spoof_dispatch').set({
+        senderId: 'reporter_uid',
+        recipientId: 'other_user_uid',
+        state: 'completed',
+      }));
+      await assertFails(adminDb.collection('pushDispatches').doc('dispatch_locked_1').get());
+      await assertFails(adminDb.collection('pushDispatches').doc('dispatch_locked_1').delete());
+
 
       // Reporter can create & read own report, but cannot read another user's report, update status, or delete any report
       await assertSucceeds(

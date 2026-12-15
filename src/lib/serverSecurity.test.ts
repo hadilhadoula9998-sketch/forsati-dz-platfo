@@ -2806,6 +2806,139 @@ it('uploads CV through the Storage emulator and handles IAM denial', async () =>
     }
   });
 
+
+  it('prevents concurrent and repeated FCM dispatch for one notification using a durable lease', async () => {
+    const previousFirestoreCredentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    const previousFcmCredentials = process.env.FIREBASE_FCM_SERVICE_ACCOUNT_JSON;
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      client_email: 'push-test-firestore@gen-lang-client-0135957083.iam.gserviceaccount.com',
+      private_key: privateKeyPem,
+      token_uri: 'https://oauth2.mock.local/firestore-token',
+    });
+    process.env.FIREBASE_FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      client_email: 'push-test-fcm@gen-lang-client-0135957083.iam.gserviceaccount.com',
+      private_key: privateKeyPem,
+      token_uri: 'https://oauth2.mock.local/fcm-token',
+    });
+
+    const realFetch = globalThis.fetch;
+    let dispatchExists = false;
+    let dispatchState = 'processing';
+    let tokenListCalls = 0;
+    let signalTokenListStarted!: () => void;
+    const tokenListStarted = new Promise<void>((resolve) => { signalTokenListStarted = resolve; });
+    let releaseTokenList!: () => void;
+    const tokenListGate = new Promise<void>((resolve) => { releaseTokenList = resolve; });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = String(init?.method || 'GET').toUpperCase();
+
+      if (url.startsWith('https://oauth2.mock.local/')) {
+        const params = new URLSearchParams(String(init?.body || ''));
+        const assertion = params.get('assertion') || '';
+        const claims = JSON.parse(
+          Buffer.from(assertion.split('.')[1] || '', 'base64url').toString('utf8')
+        ) as { iss?: string };
+        return new Response(JSON.stringify({
+          access_token: `mock-access-${claims.iss || 'unknown'}`,
+          expires_in: 3600,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (url.includes('/documents/notifications/push_idempotency_test')) {
+        return new Response(JSON.stringify({ fields: {
+          senderId: { stringValue: 'push_sender_test' },
+          recipientId: { stringValue: 'push_recipient_test' },
+          type: { stringValue: 'system' },
+        } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (url.includes('/documents/pushDispatches?documentId=push_idempotency_test') && method === 'POST') {
+        if (!dispatchExists) {
+          dispatchExists = true;
+          dispatchState = 'processing';
+          return new Response(JSON.stringify({ updateTime: '2026-12-15T10:00:00.000000Z' }), {
+            status: 200, headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response('', { status: 409 });
+      }
+
+      if (url.includes('/documents/pushDispatches/push_idempotency_test') && method === 'GET') {
+        return new Response(JSON.stringify({
+          updateTime: '2026-12-15T10:00:00.000000Z',
+          fields: {
+            senderId: { stringValue: 'push_sender_test' },
+            recipientId: { stringValue: 'push_recipient_test' },
+            state: { stringValue: dispatchState },
+            leaseUntil: { timestampValue: new Date(Date.now() + 300_000).toISOString() },
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+
+      if (url.includes('/documents/pushTokens/push_recipient_test/tokens')) {
+        tokenListCalls += 1;
+        signalTokenListStarted();
+        await tokenListGate;
+        return new Response(JSON.stringify({ documents: [] }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/documents/pushDispatches/push_idempotency_test') && method === 'PATCH') {
+        dispatchState = 'completed';
+        return new Response(JSON.stringify({ updateTime: '2026-12-15T10:01:00.000000Z' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return realFetch(input, init);
+    });
+
+    const auth = makeEmulatorJwt({ sub: 'push_sender_test' });
+    const request = () => realFetch(`${baseUrl}/api/push/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${auth}`,
+      },
+      body: JSON.stringify({ notificationId: 'push_idempotency_test' }),
+    });
+
+    try {
+      const firstRequest = request();
+      await tokenListStarted;
+      const concurrentResponse = await request();
+      expect(concurrentResponse.status).toBe(202);
+      expect(await concurrentResponse.json()).toEqual({ success: true, alreadyProcessing: true });
+
+      releaseTokenList();
+      const firstResponse = await firstRequest;
+      expect(firstResponse.status).toBe(200);
+      expect(await firstResponse.json()).toEqual({
+        success: true, sent: 0, failed: 0, retryable: false,
+      });
+
+      const duplicateResponse = await request();
+      expect(duplicateResponse.status).toBe(200);
+      expect(await duplicateResponse.json()).toEqual({
+        success: true, alreadyProcessed: true, sent: 0, failed: 0,
+      });
+      expect(tokenListCalls).toBe(1);
+      expect(dispatchState).toBe('completed');
+    } finally {
+      releaseTokenList();
+      fetchSpy.mockRestore();
+      if (previousFirestoreCredentials === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = previousFirestoreCredentials;
+      if (previousFcmCredentials === undefined) delete process.env.FIREBASE_FCM_SERVICE_ACCOUNT_JSON;
+      else process.env.FIREBASE_FCM_SERVICE_ACCOUNT_JSON = previousFcmCredentials;
+    }
+  });
+
   it('supports Render Free runtime detection, proxy hops, RENDER_EXTERNAL_URL CORS, FIREBASE_STORAGE_ENABLED=false, and FIREBASE_SERVICE_ACCOUNT_JSON OAuth exchange', async () => {
     // 1. Render environment detection & trusted proxy hop resolution
     expect(isProductionRuntime({ RENDER: 'true' } as NodeJS.ProcessEnv)).toBe(true);
