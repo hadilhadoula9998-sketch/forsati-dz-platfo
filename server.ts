@@ -2671,6 +2671,142 @@ export function createApp(options: CreateAppOptions = {}): Express {
     }
   );
 
+  const pushSendRateLimiter = createRateLimiter({
+    store: rateLimitStore,
+    windowMs: 60_000,
+    maxRequests: 10,
+    keyPrefix: 'push_send',
+    useAuthUid: true,
+    trustedProxyHops,
+  });
+
+  // Send only from an already-created, rules-authorized notification owned by the caller.
+  // Push payloads intentionally omit message text and personal details.
+  expressApp.post(
+    '/api/push/send',
+    preAuthIpRateLimiter,
+    requireVerifiedFirebaseUser,
+    pushSendRateLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const senderId = req.authUser?.uid || '';
+      const notificationId =
+        typeof req.body?.notificationId === 'string' ? req.body.notificationId.trim() : '';
+      if (!senderId || !/^[a-zA-Z0-9_-]{1,128}$/.test(notificationId)) {
+        res.status(400).json({ error: 'INVALID_NOTIFICATION' });
+        return;
+      }
+
+      try {
+        const accessToken = await getServerServiceAccountAccessToken();
+        if (!accessToken) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const headers = { Authorization: `Bearer ${accessToken}` };
+        const notificationUrl =
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/notifications/${encodeURIComponent(notificationId)}`;
+        const notificationResponse = await fetch(notificationUrl, {
+          headers,
+          signal: AbortSignal.timeout(8000),
+        });
+        if (notificationResponse.status === 404) {
+          res.status(404).json({ error: 'NOTIFICATION_NOT_FOUND' });
+          return;
+        }
+        if (!notificationResponse.ok) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const notificationDoc = await notificationResponse.json() as {
+          fields?: Record<string, { stringValue?: string }>;
+        };
+        const fields = notificationDoc.fields || {};
+        const recipientId = fields.recipientId?.stringValue || '';
+        const storedSenderId = fields.senderId?.stringValue || '';
+        const type = fields.type?.stringValue || '';
+        const allowedTypes = ['application', 'service_request', 'message', 'moderation', 'system'];
+        if (
+          storedSenderId !== senderId ||
+          !recipientId ||
+          recipientId === senderId ||
+          !/^[a-zA-Z0-9_-]{1,128}$/.test(recipientId) ||
+          !allowedTypes.includes(type)
+        ) {
+          res.status(403).json({ error: 'NOTIFICATION_NOT_AUTHORIZED' });
+          return;
+        }
+
+        const tokensUrl =
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(recipientId)}/tokens?pageSize=50`;
+        const tokensResponse = await fetch(tokensUrl, {
+          headers,
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!tokensResponse.ok && tokensResponse.status !== 404) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const tokenPayload = tokensResponse.ok
+          ? await tokensResponse.json() as {
+              documents?: Array<{ name?: string; fields?: Record<string, { stringValue?: string }> }>;
+            }
+          : {};
+        const tokenDocs = (tokenPayload.documents || []).slice(0, 50);
+        const titleByType: Record<string, string> = {
+          application: 'تحديث جديد بخصوص طلب توظيف',
+          service_request: 'تحديث جديد بخصوص طلب خدمة',
+          message: 'لديك رسالة جديدة',
+          moderation: 'لديك إشعار من إدارة فرصتي',
+          system: 'إشعار جديد من فرصتي',
+        };
+        let sent = 0;
+        let failed = 0;
+        for (const tokenDoc of tokenDocs) {
+          const token = tokenDoc.fields?.token?.stringValue || '';
+          if (!token || token.length > 4096) {
+            failed += 1;
+            continue;
+          }
+          const fcmResponse = await fetch(
+            `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/messages:send`,
+            {
+              method: 'POST',
+              headers: { ...headers, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                message: {
+                  token,
+                  notification: { title: titleByType[type], body: 'افتح تطبيق فرصتي للاطلاع على التفاصيل.' },
+                  data: { notificationId, type },
+                  android: { priority: 'high' },
+                  webpush: { headers: { Urgency: 'high' } },
+                },
+              }),
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (fcmResponse.ok) {
+            sent += 1;
+          } else {
+            failed += 1;
+            if (fcmResponse.status === 404 || fcmResponse.status === 400) {
+              const docName = tokenDoc.name || '';
+              if (docName.startsWith('projects/')) {
+                await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
+                  method: 'DELETE',
+                  headers,
+                  signal: AbortSignal.timeout(5000),
+                }).catch(() => undefined);
+              }
+            }
+          }
+        }
+        res.json({ success: true, sent, failed });
+      } catch {
+        res.status(503).json({ error: 'PUSH_SEND_FAILED' });
+      }
+    }
+  );
+
   expressApp.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
