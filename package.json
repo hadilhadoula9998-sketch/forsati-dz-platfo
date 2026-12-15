@@ -15,7 +15,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run src/",
     "test:named-db": "vitest run --config vitest.named-db.config.ts",
-    "test:emulator": "firebase --project demo-forsati-dz-rules emulators:exec --only auth,firestore,storage './node_modules/.bin/vitest run tests/firebase.rules.emulator.test.ts'"
+    "test:emulator": "firebase --project demo-forsati-dz-rules emulators:exec --only auth,firestore,storage './node_modules/.bin/vitest run --no-file-parallelism tests/firebase.rules.emulator.test.ts tests/messaging.emulator.test.ts'"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
