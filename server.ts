@@ -801,7 +801,7 @@ export async function getServerServiceAccountAccessToken(
           JSON.stringify({
             iss: clientEmail,
             scope:
-              'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write https://www.googleapis.com/auth/firebase.messaging',
+              'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write',
             aud: tokenUri,
             iat: nowSec,
             exp: nowSec + 3600,
