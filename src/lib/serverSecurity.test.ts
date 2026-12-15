@@ -8,6 +8,7 @@ import {
   createApp,
   FirestoreServerAccountDeletionStore,
   getServerServiceAccountAccessToken,
+  getServerFcmAccessToken,
   InMemoryAccountDeletionStore,
   isProductionRuntime,
   ResilientAccountDeletionStore,
@@ -2969,6 +2970,34 @@ it('uploads CV through the Storage emulator and handles IAM denial', async () =>
     } as NodeJS.ProcessEnv);
 
     expect(saToken).toBe('mock-sa-oauth-access-token');
+
+    // Dedicated FCM credentials mint a token with only the Firebase Messaging scope.
+    const fcmGrants: Array<{ iss: string; scope: string }> = [];
+    const fcmMockFetch: typeof fetch = async (_input, init) => {
+      const params = new URLSearchParams(String(init?.body || ''));
+      const assertion = params.get('assertion') || '';
+      const claims = JSON.parse(Buffer.from(assertion.split('.')[1] || '', 'base64url').toString('utf8')) as {
+        iss?: string; scope?: string;
+      };
+      fcmGrants.push({ iss: claims.iss || '', scope: claims.scope || '' });
+      return new Response(JSON.stringify({ access_token: 'mock-fcm-access-token', expires_in: 3600 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const fcmToken = await getServerFcmAccessToken(fcmMockFetch, {
+      FIREBASE_FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
+        client_email: 'forsati-fcm-sender@gen-lang-client-0135957083.iam.gserviceaccount.com',
+        private_key: privateKey,
+        token_uri: 'https://oauth2.mock.local/fcm-token',
+      }),
+    } as NodeJS.ProcessEnv);
+    expect(fcmToken).toBe('mock-fcm-access-token');
+    expect(fcmGrants).toEqual([{
+      iss: 'forsati-fcm-sender@gen-lang-client-0135957083.iam.gserviceaccount.com',
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    }]);
+    expect(await getServerFcmAccessToken(fcmMockFetch, {} as NodeJS.ProcessEnv)).toBe('');
+
     expect(observedGrants).toEqual([
       {
         grantType: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
