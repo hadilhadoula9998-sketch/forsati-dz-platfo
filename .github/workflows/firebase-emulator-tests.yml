@@ -70,7 +70,7 @@ jobs:
           bun --version
           firebase --version
 
-      - name: Run TypeScript check, rules lint, named-DB equivalence, and 40 unit/HTTP tests
+      - name: Run TypeScript check, rules lint, named-DB equivalence, and unit/HTTP tests
         shell: bash
         run: |
           set -euo pipefail
@@ -80,11 +80,10 @@ jobs:
           bun run test
 
       - name: Run Auth, Firestore, Storage & Messaging Emulator tests (isolated demo project)
-        shell: bash
-        run: >
-          firebase --project demo-forsati-dz-rules emulators:exec
-          --only auth,firestore,storage
-          "./node_modules/.bin/vitest run --no-file-parallelism tests/firebase.rules.emulator.test.ts tests/messaging.emulator.test.ts"
+        run: bun run test:emulator
+
+      - name: Verify production Vite build
+        run: bun run build
 
       - name: Upload updated bun.lock artifact
         if: always() && steps.sync_bun_lock.outcome == 'success' && hashFiles('bun.lock') != ''
