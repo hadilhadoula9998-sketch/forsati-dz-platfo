@@ -2852,7 +2852,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
               if (docName.startsWith('projects/')) {
                 await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
                   method: 'DELETE',
-                  headers,
+                  headers: firestoreHeaders,
                   signal: AbortSignal.timeout(5000),
                 }).catch(() => undefined);
               }
