@@ -23,3 +23,9 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      # Secret JSON for server-side OAuth token minting; set only in Render dashboard.
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      # Public Firebase Web Push VAPID key; injected at build time by Vite.
+      - key: VITE_FIREBASE_VAPID_KEY
+        sync: false
