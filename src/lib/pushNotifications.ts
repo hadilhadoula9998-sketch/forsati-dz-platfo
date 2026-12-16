@@ -7,31 +7,107 @@ const PUSH_WORKER_SCOPE = '/firebase-cloud-messaging-push-scope/';
 
 export type PushEnableResult = 'enabled' | 'unsupported' | 'denied';
 
+export class PushNotificationError extends Error {
+  readonly code: string;
+
+  constructor(code: string, cause?: unknown) {
+    super(code, cause === undefined ? undefined : { cause });
+    this.name = 'PushNotificationError';
+    this.code = code;
+  }
+}
+
+function isSecurePushContext(): boolean {
+  return window.isSecureContext || window.location.hostname === 'localhost';
+}
+
+async function waitForWorkerActivation(registration: ServiceWorkerRegistration): Promise<void> {
+  if (registration.active?.state === 'activated') return;
+  const worker = registration.installing || registration.waiting || registration.active;
+  if (!worker) throw new PushNotificationError('PUSH_WORKER_MISSING');
+
+  await new Promise<void>((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new PushNotificationError('PUSH_WORKER_ACTIVATION_TIMEOUT'));
+    }, 10000);
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      worker.removeEventListener('statechange', onStateChange);
+    };
+    const onStateChange = () => {
+      if (worker.state === 'activated') {
+        cleanup();
+        resolve();
+      } else if (worker.state === 'redundant') {
+        cleanup();
+        reject(new PushNotificationError('PUSH_WORKER_REDUNDANT'));
+      }
+    };
+    worker.addEventListener('statechange', onStateChange);
+    onStateChange();
+  });
+}
+
 export async function enableWebPush(onForegroundMessage?: (payload: MessagePayload) => void): Promise<PushEnableResult> {
   if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
     return 'unsupported';
   }
-  if (!(await isSupported())) return 'unsupported';
+  if (!isSecurePushContext()) throw new PushNotificationError('PUSH_REQUIRES_HTTPS');
+  if (!('PushManager' in window) || !('showNotification' in ServiceWorkerRegistration.prototype)) {
+    return 'unsupported';
+  }
+
+  let supported = false;
+  try {
+    supported = await isSupported();
+  } catch (error) {
+    throw new PushNotificationError('PUSH_BROWSER_CHECK_FAILED', error);
+  }
+  if (!supported) throw new PushNotificationError('PUSH_FIREBASE_UNSUPPORTED');
+
   const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY?.trim();
-  if (!vapidKey) throw new Error('VAPID_KEY_NOT_CONFIGURED');
+  if (!vapidKey) throw new PushNotificationError('VAPID_KEY_NOT_CONFIGURED');
 
   const permission = Notification.permission === 'granted'
     ? 'granted'
     : await Notification.requestPermission();
   if (permission !== 'granted') return 'denied';
 
-  const registration = await navigator.serviceWorker.register(PUSH_WORKER_PATH, {
-    scope: PUSH_WORKER_SCOPE,
-    updateViaCache: 'none',
-  });
-  await navigator.serviceWorker.ready;
-  const messaging = getMessaging(app);
-  const token = await getToken(messaging, {
-    vapidKey,
-    serviceWorkerRegistration: registration,
-  });
-  if (!token) throw new Error('PUSH_TOKEN_UNAVAILABLE');
-  await registerPushToken(token, 'web');
-  if (onForegroundMessage) onMessage(messaging, onForegroundMessage);
+  let registration: ServiceWorkerRegistration;
+  try {
+    registration = await navigator.serviceWorker.register(PUSH_WORKER_PATH, {
+      scope: PUSH_WORKER_SCOPE,
+      updateViaCache: 'none',
+    });
+    await waitForWorkerActivation(registration);
+  } catch (error) {
+    if (error instanceof PushNotificationError) throw error;
+    throw new PushNotificationError('PUSH_WORKER_REGISTER_FAILED', error);
+  }
+
+  let token: string;
+  try {
+    token = await getToken(getMessaging(app), {
+      vapidKey,
+      serviceWorkerRegistration: registration,
+    });
+  } catch (error) {
+    throw new PushNotificationError('PUSH_FCM_TOKEN_FAILED', error);
+  }
+  if (!token) throw new PushNotificationError('PUSH_TOKEN_UNAVAILABLE');
+
+  try {
+    await registerPushToken(token, 'web');
+  } catch (error) {
+    throw new PushNotificationError(
+      error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)
+        ? error.message
+        : 'PUSH_TOKEN_REGISTRATION_FAILED',
+      error
+    );
+  }
+
+  if (onForegroundMessage) onMessage(getMessaging(app), onForegroundMessage);
   return 'enabled';
 }
