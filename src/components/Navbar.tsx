@@ -36,6 +36,7 @@ export const Navbar: React.FC = () => {
   const [showNotifs, setShowNotifs] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<'idle' | 'enabled' | 'denied' | 'unsupported' | 'error'>('idle');
+  const [pushErrorCode, setPushErrorCode] = useState('');
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
@@ -51,6 +52,7 @@ export const Navbar: React.FC = () => {
     if (pushBusy) return;
     setPushBusy(true);
     setPushStatus('idle');
+    setPushErrorCode('');
 
     try {
       const result = await enableWebPush((payload) => {
@@ -66,7 +68,12 @@ export const Navbar: React.FC = () => {
       });
 
       setPushStatus(result);
-    } catch {
+    } catch (error) {
+      const code = error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)
+        ? error.message
+        : 'PUSH_UNKNOWN_ERROR';
+      console.error('[FORSATI_PUSH]', code);
+      setPushErrorCode(code);
       setPushStatus('error');
     } finally {
       setPushBusy(false);
@@ -226,7 +233,21 @@ export const Navbar: React.FC = () => {
                         ? (lang === 'ar' ? 'تم رفض الإذن' : 'Permission denied')
                         : pushStatus === 'unsupported'
                           ? (lang === 'ar' ? 'غير مدعوم على هذا المتصفح' : 'Not supported in this browser')
-                          : (lang === 'ar' ? 'تعذر التفعيل؛ تحقق من الإعدادات' : 'Could not enable; check configuration')}
+                          : (lang === 'ar'
+                            ? ({
+                                VAPID_KEY_NOT_CONFIGURED: 'مفتاح إشعارات الويب غير مضبوط في إعدادات البناء.',
+                                PUSH_REQUIRES_HTTPS: 'يلزم فتح الموقع عبر اتصال HTTPS آمن.',
+                                PUSH_FIREBASE_UNSUPPORTED: 'هذا المتصفح أو وضع التصفح لا يدعم Firebase Web Push.',
+                                PUSH_WORKER_REGISTER_FAILED: 'تعذر تسجيل خدمة الإشعارات؛ تحقق من ملف الخدمة واتصال الموقع.',
+                                PUSH_WORKER_ACTIVATION_TIMEOUT: 'تأخر تشغيل خدمة الإشعارات. حدّث الصفحة وأعد المحاولة.',
+                                PUSH_WORKER_MISSING: 'لم يتم العثور على خدمة الإشعارات.',
+                                PUSH_FCM_TOKEN_FAILED: 'تعذر إنشاء رمز الإشعارات من Firebase.',
+                                PUSH_TOKEN_REGISTRATION_FAILED: 'تم طلب الإذن لكن تعذر حفظ رمز الهاتف في الخادم.',
+                                PUSH_STORAGE_UNAVAILABLE: 'خدمة حفظ رموز الإشعارات غير متاحة على الخادم.',
+                                PUSH_SENDER_UNAVAILABLE: 'إعدادات إرسال Firebase غير مكتملة على الخادم.',
+                                AUTH_REQUIRED: 'انتهت جلسة الدخول؛ سجّل الدخول مجدداً.',
+                              } as Record<string, string>)[pushErrorCode] || `تعذر التفعيل (\u200e${pushErrorCode || 'خطأ غير معروف'}).`
+                            : `Could not enable (${pushErrorCode || 'unknown error'}).`)}
                     </span>
                   )}
                 </div>
