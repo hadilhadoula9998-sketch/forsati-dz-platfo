@@ -18,6 +18,7 @@ import { TRANSLATIONS } from '../data/i18n';
 import { auth, signOut } from '../lib/firebase';
 import { markNotificationRead } from '../lib/marketplaceService';
 import { enableWebPush } from '../lib/pushNotifications';
+import { enableStandardWebPush, isIOSInstalledPwa } from '../lib/standardWebPush';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAControls';
 
@@ -55,7 +56,9 @@ export const Navbar: React.FC = () => {
     setPushErrorCode('');
 
     try {
-      const result = await enableWebPush((payload) => {
+      const result = isIOSInstalledPwa()
+        ? await enableStandardWebPush()
+        : await enableWebPush((payload) => {
         if (Notification.permission !== 'granted') return;
 
         const title = payload.notification?.title || 'FORSATI DZ';
@@ -246,6 +249,9 @@ export const Navbar: React.FC = () => {
                           ? (lang === 'ar' ? 'غير مدعوم على هذا المتصفح' : 'Not supported in this browser')
                           : (lang === 'ar'
                             ? ({
+                                WEB_PUSH_VAPID_KEY_NOT_CONFIGURED: 'مفتاح Web Push العام غير مضبوط في إعدادات البناء.',
+                                INVALID_WEB_PUSH_SUBSCRIPTION: 'بيانات اشتراك الإشعارات غير صالحة.',
+                                WEB_PUSH_REQUEST_FAILED: 'تعذر حفظ اشتراك إشعارات iPhone.',
                                 VAPID_KEY_NOT_CONFIGURED: 'مفتاح إشعارات الويب غير مضبوط في إعدادات البناء.',
                                 PUSH_REQUIRES_HTTPS: 'يلزم فتح الموقع عبر اتصال HTTPS آمن.',
                                 PUSH_FIREBASE_UNSUPPORTED: 'هذا المتصفح أو وضع التصفح لا يدعم Firebase Web Push.',
