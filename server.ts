@@ -3084,9 +3084,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
         if (webSubscriptionDocs.length > 0) {
           const publicKey = process.env.WEB_PUSH_VAPID_PUBLIC_KEY?.trim() || '';
+          const clientPublicKey = process.env.VITE_WEB_PUSH_VAPID_PUBLIC_KEY?.trim() || '';
           const privateKey = process.env.WEB_PUSH_VAPID_PRIVATE_KEY?.trim() || '';
           const subject = process.env.WEB_PUSH_VAPID_SUBJECT?.trim() || '';
-          if (!publicKey || !privateKey || !/^mailto:[^\\s@]+@[^\\s@]+$/.test(subject)) {
+          const validVapidPublicKey = isValidWebPushKey(publicKey, 65);
+          const validVapidPrivateKey = isValidWebPushKey(privateKey, 32);
+          if (!validVapidPublicKey || publicKey !== clientPublicKey ||
+              !validVapidPrivateKey || !/^mailto:[^\\s@]+@[^\\s@]+$/.test(subject)) {
             failed += webSubscriptionDocs.length;
           } else {
             try {
