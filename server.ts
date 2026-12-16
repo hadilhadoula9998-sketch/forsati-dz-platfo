@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { isAllowedWebPushEndpoint, isValidWebPushKey } from './src/lib/webPushValidation.ts';
 import fs from 'node:fs';
 import net from 'node:net';
