@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import * as webpush from 'web-push';
+import { isAllowedWebPushEndpoint, isValidWebPushKey, isValidVapidSubject } from './src/lib/webPushValidation.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
@@ -2604,6 +2606,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
     trustedProxyHops,
   });
 
+
+  const webPushSubscriptionDocumentUrl = (uid: string, subscriptionId: string) =>
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/webPushSubscriptions/${encodeURIComponent(uid)}/subscriptions/${encodeURIComponent(subscriptionId)}`;
+
+
+
   const pushTokenDocumentUrl = (uid: string, tokenId: string) =>
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(uid)}/tokens/${encodeURIComponent(tokenId)}`;
 
@@ -2716,6 +2724,109 @@ export function createApp(options: CreateAppOptions = {}): Express {
     }
   );
 
+
+  // Standard Web Push subscriptions are stored separately from FCM registration tokens.
+  expressApp.post(
+    '/api/push/web/register',
+    preAuthIpRateLimiter,
+    requireVerifiedFirebaseUser,
+    pushTokenRateLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.authUser?.uid || '';
+      const subscription = req.body?.subscription as {
+        endpoint?: unknown;
+        expirationTime?: unknown;
+        keys?: { p256dh?: unknown; auth?: unknown };
+      } | undefined;
+      const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint.trim() : '';
+      const p256dh = subscription?.keys?.p256dh;
+      const authSecret = subscription?.keys?.auth;
+      if (!uid || !endpoint || endpoint.length > 2048 || !isAllowedWebPushEndpoint(endpoint) ||
+          !isValidWebPushKey(p256dh, 65) || !isValidWebPushKey(authSecret, 16)) {
+        res.status(400).json({ error: 'INVALID_WEB_PUSH_SUBSCRIPTION' });
+        return;
+      }
+      const expirationTime = typeof subscription?.expirationTime === 'number' &&
+        Number.isFinite(subscription.expirationTime) ? subscription.expirationTime : null;
+      const subscriptionId = crypto.createHash('sha256').update(endpoint).digest('hex');
+      try {
+        const accessToken = await getServerServiceAccountAccessToken();
+        if (!accessToken) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const documentUrl = webPushSubscriptionDocumentUrl(uid, subscriptionId);
+        const headers = { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' };
+        const body = { fields: {
+          endpoint: { stringValue: endpoint },
+          p256dh: { stringValue: p256dh },
+          auth: { stringValue: authSecret },
+          expirationTime: expirationTime === null ? { nullValue: null } : { integerValue: String(expirationTime) },
+          updatedAt: { timestampValue: new Date().toISOString() },
+        } };
+        const createUrl = `${documentUrl.slice(0, documentUrl.lastIndexOf('/'))}?documentId=${encodeURIComponent(subscriptionId)}`;
+        const created = await fetch(createUrl, {
+          method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(8000),
+        });
+        if (created.ok) {
+          res.status(201).json({ success: true });
+          return;
+        }
+        if (created.status !== 409) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const updated = await fetch(`${documentUrl}?updateMask.fieldPaths=endpoint&updateMask.fieldPaths=p256dh&updateMask.fieldPaths=auth&updateMask.fieldPaths=expirationTime&updateMask.fieldPaths=updatedAt`, {
+          method: 'PATCH', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(8000),
+        });
+        if (!updated.ok) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        res.json({ success: true });
+      } catch {
+        res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+      }
+    }
+  );
+
+  expressApp.post(
+    '/api/push/web/unregister',
+    preAuthIpRateLimiter,
+    requireVerifiedFirebaseUser,
+    pushTokenRateLimiter,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const uid = req.authUser?.uid || '';
+      const endpoint = typeof req.body?.subscription?.endpoint === 'string'
+        ? req.body.subscription.endpoint.trim() : '';
+      if (!uid || !endpoint || endpoint.length > 2048 || !isAllowedWebPushEndpoint(endpoint)) {
+        res.status(400).json({ error: 'INVALID_WEB_PUSH_SUBSCRIPTION' });
+        return;
+      }
+      const subscriptionId = crypto.createHash('sha256').update(endpoint).digest('hex');
+      try {
+        const accessToken = await getServerServiceAccountAccessToken();
+        if (!accessToken) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        const response = await fetch(webPushSubscriptionDocumentUrl(uid, subscriptionId), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!response.ok && response.status !== 404) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+          return;
+        }
+        res.json({ success: true });
+      } catch {
+        res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
+      }
+    }
+  );
+
   const pushSendRateLimiter = createRateLimiter({
     store: rateLimitStore,
     windowMs: 60_000,
@@ -2785,8 +2896,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
         // an abandoned lease can be reclaimed after expiry. FCM itself is not exactly-once.
         const dispatchUrl =
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushDispatches/${encodeURIComponent(notificationId)}`;
-        // 10 minutes exceeds the worst-case sequential send window (50 tokens × 8s each).
-        const leaseUntil = new Date(Date.now() + 600_000).toISOString();
+        // 20 minutes covers both FCM and Web Push batches (up to 100 endpoints).
+        const leaseUntil = new Date(Date.now() + 1_200_000).toISOString();
         const dispatchFields = {
           senderId: { stringValue: senderId },
           recipientId: { stringValue: recipientId },
@@ -2897,12 +3008,30 @@ export function createApp(options: CreateAppOptions = {}): Express {
           moderation: 'لديك إشعار من إدارة فرصتي',
           system: 'إشعار جديد من فرصتي',
         };
-        const fcmAccessToken = await getServerFcmAccessToken();
-        if (!fcmAccessToken) {
-          res.status(503).json({ error: 'PUSH_SENDER_UNAVAILABLE' });
+        const webSubscriptionsUrl =
+          `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/webPushSubscriptions/${encodeURIComponent(recipientId)}/subscriptions?pageSize=50`;
+        const webSubscriptionsResponse = await fetch(webSubscriptionsUrl, {
+          headers: firestoreHeaders, redirect: 'error', signal: AbortSignal.timeout(8000),
+        });
+        if (!webSubscriptionsResponse.ok && webSubscriptionsResponse.status !== 404) {
+          res.status(503).json({ error: 'PUSH_STORAGE_UNAVAILABLE' });
           return;
         }
-        const fcmHeaders = { Authorization: `Bearer ${fcmAccessToken}`, 'Content-Type': 'application/json' };
+        const webSubscriptionsPayload = webSubscriptionsResponse.ok
+          ? await webSubscriptionsResponse.json() as {
+              documents?: Array<{ name?: string; fields?: Record<string, { stringValue?: string }> }>;
+            }
+          : {};
+        const webSubscriptionDocs = (webSubscriptionsPayload.documents || []).slice(0, 50);
+        let fcmHeaders: Record<string, string> | null = null;
+        if (tokenDocs.length > 0) {
+          const fcmAccessToken = await getServerFcmAccessToken();
+          if (!fcmAccessToken) {
+            res.status(503).json({ error: 'PUSH_SENDER_UNAVAILABLE' });
+            return;
+          }
+          fcmHeaders = { Authorization: `Bearer ${fcmAccessToken}`, 'Content-Type': 'application/json' };
+        }
         let sent = 0;
         let failed = 0;
         for (const tokenDoc of tokenDocs) {
@@ -2915,7 +3044,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
             `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/messages:send`,
             {
               method: 'POST',
-              headers: fcmHeaders,
+              headers: fcmHeaders!,
               body: JSON.stringify({
                 message: {
                   token,
@@ -2952,6 +3081,61 @@ export function createApp(options: CreateAppOptions = {}): Express {
             }
           }
         }
+
+        if (webSubscriptionDocs.length > 0) {
+          const publicKey = process.env.WEB_PUSH_VAPID_PUBLIC_KEY?.trim() || '';
+          const clientPublicKey = process.env.VITE_WEB_PUSH_VAPID_PUBLIC_KEY?.trim() || '';
+          const privateKey = process.env.WEB_PUSH_VAPID_PRIVATE_KEY?.trim() || '';
+          const subject = process.env.WEB_PUSH_VAPID_SUBJECT?.trim() || '';
+          const validVapidPublicKey = isValidWebPushKey(publicKey, 65);
+          const validVapidPrivateKey = isValidWebPushKey(privateKey, 32);
+          if (!validVapidPublicKey || publicKey !== clientPublicKey ||
+              !validVapidPrivateKey || !isValidVapidSubject(subject)) {
+            failed += webSubscriptionDocs.length;
+          } else {
+            try {
+              webpush.setVapidDetails(subject, publicKey, privateKey);
+              for (const subscriptionDoc of webSubscriptionDocs) {
+                const fields = subscriptionDoc.fields || {};
+                const endpoint = fields.endpoint?.stringValue || '';
+                const p256dh = fields.p256dh?.stringValue || '';
+                const authSecret = fields.auth?.stringValue || '';
+                if (!isAllowedWebPushEndpoint(endpoint) ||
+                    !isValidWebPushKey(p256dh, 65) || !isValidWebPushKey(authSecret, 16)) {
+                  failed += 1;
+                  continue;
+                }
+                try {
+                  await webpush.sendNotification({
+                    endpoint,
+                    keys: { p256dh, auth: authSecret },
+                  }, JSON.stringify({
+                    title: titleByType[type],
+                    body: 'افتح فرصتي للاطلاع على التفاصيل.',
+                    url: '/',
+                    tag: notificationId,
+                  }), { TTL: 60 * 60, urgency: 'high' });
+                  sent += 1;
+                } catch (error) {
+                  const statusCode = (error as { statusCode?: number }).statusCode;
+                  failed += 1;
+                  if (statusCode === 404 || statusCode === 410) {
+                    const docName = subscriptionDoc.name || '';
+                    if (docName.startsWith('projects/')) {
+                      await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
+                        method: 'DELETE', headers: firestoreHeaders, redirect: 'error',
+                        signal: AbortSignal.timeout(5000),
+                      }).catch(() => undefined);
+                    }
+                  }
+                }
+              }
+            } catch {
+              failed += webSubscriptionDocs.length;
+            }
+          }
+        }
+
         const finalState = failed === 0 ? 'completed' : 'retryable';
         const finishParams = new URLSearchParams();
         finishParams.set('updateMask.fieldPaths', 'state');

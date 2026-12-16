@@ -2879,6 +2879,12 @@ it('uploads CV through the Storage emulator and handles IAM denial', async () =>
         }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
 
+      if (url.includes('/documents/webPushSubscriptions/push_recipient_test/subscriptions')) {
+        return new Response(JSON.stringify({ documents: [] }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
       if (url.includes('/documents/pushTokens/push_recipient_test/tokens')) {
         tokenListCalls += 1;
         signalTokenListStarted();

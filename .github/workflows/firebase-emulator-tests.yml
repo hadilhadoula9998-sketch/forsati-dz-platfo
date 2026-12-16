@@ -2,7 +2,7 @@ name: Firebase Emulator Security Tests
 
 on:
   pull_request:
-    branches: [main, master, feat/firebase-web-push]
+    branches: [main, master, feat/firebase-web-push, feat/ios-standard-web-push]
   push:
     branches: [main, master, feat/firebase-web-push]
   workflow_dispatch:
