@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import * as webpush from 'web-push';
-import { isAllowedWebPushEndpoint, isValidWebPushKey } from './src/lib/webPushValidation.ts';
+import { isAllowedWebPushEndpoint, isValidWebPushKey, isValidVapidSubject } from './src/lib/webPushValidation.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
@@ -3090,7 +3090,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
           const validVapidPublicKey = isValidWebPushKey(publicKey, 65);
           const validVapidPrivateKey = isValidWebPushKey(privateKey, 32);
           if (!validVapidPublicKey || publicKey !== clientPublicKey ||
-              !validVapidPrivateKey || !/^mailto:[^\s@]+@[^\s@]+$/.test(subject)) {
+              !validVapidPrivateKey || !isValidVapidSubject(subject)) {
             failed += webSubscriptionDocs.length;
           } else {
             try {
