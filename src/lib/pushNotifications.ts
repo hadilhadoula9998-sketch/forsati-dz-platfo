@@ -22,11 +22,25 @@ function isSecurePushContext(): boolean {
 }
 
 function classifyWorkerRegistrationError(error: unknown): string {
-  const name = error instanceof DOMException ? error.name : '';
+  // Do not rely on instanceof: DOMException can come from another realm.
+  const details = error && typeof error === 'object'
+    ? error as { name?: unknown; message?: unknown }
+    : {};
+  const name = typeof details.name === 'string' ? details.name : '';
+  const message = typeof details.message === 'string' ? details.message.toLowerCase() : '';
+
   if (name === 'SecurityError') return 'PUSH_WORKER_SECURITY_ERROR';
   if (name === 'NotAllowedError') return 'PUSH_WORKER_NOT_ALLOWED';
   if (name === 'InvalidStateError') return 'PUSH_WORKER_INVALID_STATE';
-  if (name === 'TypeError') return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+  if (name === 'TypeError') {
+    if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
+    if (/scope|origin|url/.test(message)) return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+    if (/fetch|network|load/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
+    return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+  }
+  if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
+  if (/scope|origin/.test(message)) return 'PUSH_WORKER_SECURITY_ERROR';
+  if (/fetch|network|load/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
   return 'PUSH_WORKER_REGISTER_FAILED';
 }
 
