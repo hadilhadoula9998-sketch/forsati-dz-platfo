@@ -34,9 +34,11 @@ function classifyWorkerRegistrationError(error: unknown): string {
   if (name === 'InvalidStateError') return 'PUSH_WORKER_INVALID_STATE';
   if (name === 'TypeError') {
     if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
-    if (/scope|origin|url/.test(message)) return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
-    if (/fetch|network|load/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
-    return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+    if (/failed to fetch|networkerror|network request failed|load failed/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
+    if (/script url|scope|same.origin|origin mismatch|outside the allowed|not a valid url/.test(message)) {
+      return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+    }
+    return 'PUSH_WORKER_TYPE_ERROR';
   }
   if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
   if (/scope|origin/.test(message)) return 'PUSH_WORKER_SECURITY_ERROR';

@@ -38,6 +38,7 @@ export const Navbar: React.FC = () => {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<'idle' | 'enabled' | 'denied' | 'unsupported' | 'error'>('idle');
   const [pushErrorCode, setPushErrorCode] = useState('');
+  const [pushErrorDetail, setPushErrorDetail] = useState('');
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
@@ -54,6 +55,7 @@ export const Navbar: React.FC = () => {
     setPushBusy(true);
     setPushStatus('idle');
     setPushErrorCode('');
+    setPushErrorDetail('');
 
     try {
       const result = isIOSDevice()
@@ -88,6 +90,7 @@ export const Navbar: React.FC = () => {
           (navigator as Navigator & { standalone?: boolean }).standalone === true,
       });
       setPushErrorCode(code);
+      setPushErrorDetail(cause instanceof Error ? cause.message.slice(0, 180) : '');
       setPushStatus('error');
     } finally {
       setPushBusy(false);
@@ -270,6 +273,7 @@ export const Navbar: React.FC = () => {
                                 PUSH_WORKER_NOT_ALLOWED: 'المتصفح منع تسجيل خدمة الإشعارات؛ تحقق من إعدادات الموقع.',
                                 PUSH_WORKER_INVALID_STATE: 'حالة خدمة الإشعارات غير صالحة؛ أغلق الصفحة وأعد فتحها.',
                                 PUSH_WORKER_INVALID_URL_OR_SCOPE: 'عنوان أو نطاق ملف خدمة الإشعارات غير صالح.',
+                                PUSH_WORKER_TYPE_ERROR: 'رفض Chrome تسجيل ملف خدمة الإشعارات بسبب خطأ في العنوان أو الاستجابة؛ راجع التفاصيل أدناه.',
                                 PUSH_WORKER_SCRIPT_UNAVAILABLE: 'ملف خدمة Firebase غير متاح أو أن الخادم أعاد صفحة HTML بدل ملف JavaScript.',
                                 PUSH_WORKER_NETWORK_ERROR: 'تعذر تحميل ملف خدمة Firebase بسبب اتصال الشبكة؛ تحقق من اتصال الهاتف ثم أعد المحاولة.',
                                 PUSH_WORKER_ACTIVATION_TIMEOUT: 'تأخر تشغيل خدمة الإشعارات. حدّث الصفحة وأعد المحاولة.',
@@ -280,7 +284,7 @@ export const Navbar: React.FC = () => {
                                 PUSH_SENDER_UNAVAILABLE: 'إعدادات إرسال Firebase غير مكتملة على الخادم.',
                                 AUTH_REQUIRED: 'انتهت جلسة الدخول؛ سجّل الدخول مجدداً.',
                               } as Record<string, string>)[pushErrorCode] || `تعذر التفعيل (\u200e${pushErrorCode || 'خطأ غير معروف'}).`
-                            : `Could not enable (${pushErrorCode || 'unknown error'}).`)}
+                            : `Could not enable (${pushErrorCode || 'unknown error'}).`)}{pushErrorDetail && <span className="block max-w-[260px] break-words">{pushErrorDetail}</span>}
                     </span>
                   )}
                 </div>
