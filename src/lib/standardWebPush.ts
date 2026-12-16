@@ -16,6 +16,14 @@ function decodeApplicationServerKey(value: string): Uint8Array {
   return bytes;
 }
 
+export function isIOSInstalledPwa(): boolean {
+  const ua = navigator.userAgent || '';
+  const appleMobile = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standaloneMedia = window.matchMedia?.('(display-mode: standalone)').matches === true;
+  const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return appleMobile && (standaloneMedia || iosStandalone);
+}
+
 function isInstalledPwa(): boolean {
   const standaloneMedia = window.matchMedia?.('(display-mode: standalone)').matches === true;
   const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
