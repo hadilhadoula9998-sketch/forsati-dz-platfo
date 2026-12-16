@@ -270,6 +270,8 @@ export const Navbar: React.FC = () => {
                                 PUSH_WORKER_NOT_ALLOWED: 'المتصفح منع تسجيل خدمة الإشعارات؛ تحقق من إعدادات الموقع.',
                                 PUSH_WORKER_INVALID_STATE: 'حالة خدمة الإشعارات غير صالحة؛ أغلق الصفحة وأعد فتحها.',
                                 PUSH_WORKER_INVALID_URL_OR_SCOPE: 'عنوان أو نطاق ملف خدمة الإشعارات غير صالح.',
+                                PUSH_WORKER_SCRIPT_UNAVAILABLE: 'ملف خدمة Firebase غير متاح أو أن الخادم أعاد صفحة HTML بدل ملف JavaScript.',
+                                PUSH_WORKER_NETWORK_ERROR: 'تعذر تحميل ملف خدمة Firebase بسبب اتصال الشبكة؛ تحقق من اتصال الهاتف ثم أعد المحاولة.',
                                 PUSH_WORKER_ACTIVATION_TIMEOUT: 'تأخر تشغيل خدمة الإشعارات. حدّث الصفحة وأعد المحاولة.',
                                 PUSH_WORKER_MISSING: 'لم يتم العثور على خدمة الإشعارات.',
                                 PUSH_FCM_TOKEN_FAILED: 'تعذر إنشاء رمز الإشعارات من Firebase.',
