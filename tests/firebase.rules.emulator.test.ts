@@ -1893,6 +1893,11 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
           uid: 'reporter_uid',
           stage: 'completed',
         });
+        await db.collection('webPushSubscriptions').doc('reporter_uid').collection('subscriptions').doc('websub_locked_1').set({
+          endpoint: 'https://web.push.apple.com/example',
+          p256dh: 'test-public-key',
+          auth: 'test-auth-secret',
+        });
         await db.collection('pushDispatches').doc('dispatch_locked_1').set({
           senderId: 'reporter_uid',
           recipientId: 'other_user_uid',
@@ -1945,6 +1950,11 @@ describe('FORSATI DZ Firebase Storage & Firestore Security Rules (Emulator Suite
       await assertFails(adminDb.collection('accountDeletionJobs').doc('job_locked_1').delete());
       await assertFails(reporterDb.collection('accountDeletionLocks').doc('reporter_uid').get());
       await assertFails(adminDb.collection('accountDeletionLocks').doc('reporter_uid').delete());
+      // Web Push endpoint/key material is server-only, even to owners and admins.
+      await assertFails(reporterDb.collection('webPushSubscriptions').doc('reporter_uid').collection('subscriptions').doc('websub_locked_1').get());
+      await assertFails(reporterDb.collection('webPushSubscriptions').doc('reporter_uid').collection('subscriptions').doc('spoof_websub').set({ endpoint: 'https://web.push.apple.com/attacker' }));
+      await assertFails(adminDb.collection('webPushSubscriptions').doc('reporter_uid').collection('subscriptions').doc('websub_locked_1').get());
+      await assertFails(adminDb.collection('webPushSubscriptions').doc('reporter_uid').collection('subscriptions').doc('websub_locked_1').delete());
       // Push dispatch state is private even to authenticated users and the bootstrapped admin.
       await assertFails(reporterDb.collection('pushDispatches').doc('dispatch_locked_1').get());
       await assertFails(reporterDb.collection('pushDispatches').doc('spoof_dispatch').set({
