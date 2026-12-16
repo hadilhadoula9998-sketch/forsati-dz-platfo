@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAllowedWebPushEndpoint, isValidWebPushKey } from './webPushValidation';
+import { isAllowedWebPushEndpoint, isValidWebPushKey, isValidVapidSubject } from './webPushValidation';
 
 describe('standard Web Push validation', () => {
   it('accepts known Apple, Google, Mozilla and Microsoft push endpoints', () => {
@@ -26,5 +26,19 @@ describe('standard Web Push validation', () => {
     expect(isValidWebPushKey(Buffer.alloc(32).toString('base64url'), 65)).toBe(false);
     expect(isValidWebPushKey('bad key', 16)).toBe(false);
     expect(isValidWebPushKey('', 16)).toBe(false);
+  });
+});
+
+
+describe('VAPID subject validation', () => {
+  it('accepts mailto and HTTPS contact URIs', () => {
+    expect(isValidVapidSubject('mailto:notifications@example.com')).toBe(true);
+    expect(isValidVapidSubject('https://forsati-dz.onrender.com')).toBe(true);
+  });
+
+  it('rejects insecure or malformed contact URIs', () => {
+    expect(isValidVapidSubject('http://forsati-dz.onrender.com')).toBe(false);
+    expect(isValidVapidSubject('not-a-contact-uri')).toBe(false);
+    expect(isValidVapidSubject('https://user:pass@example.com')).toBe(false);
   });
 });
