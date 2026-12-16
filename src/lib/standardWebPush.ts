@@ -7,13 +7,13 @@ import {
 const WEB_PUSH_WORKER_PATH = '/web-push-scope/web-push-sw.js';
 const WEB_PUSH_WORKER_SCOPE = '/web-push-scope/';
 
-function decodeApplicationServerKey(value: string): Uint8Array {
+function decodeApplicationServerKey(value: string): ArrayBuffer {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
   const binary = window.atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
+  return bytes.buffer as ArrayBuffer;
 }
 
 export function isIOSInstalledPwa(): boolean {
@@ -66,7 +66,31 @@ export async function enableStandardWebPush(): Promise<StandardWebPushEnableResu
     scope: WEB_PUSH_WORKER_SCOPE,
     updateViaCache: 'none',
   });
-  await navigator.serviceWorker.ready;
+  if (registration.active?.state !== 'activated') {
+    const worker = registration.installing || registration.waiting || registration.active;
+    if (!worker) throw new Error('WEB_PUSH_WORKER_MISSING');
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        cleanup();
+        reject(new Error('WEB_PUSH_WORKER_ACTIVATION_TIMEOUT'));
+      }, 10000);
+      const cleanup = () => {
+        window.clearTimeout(timeout);
+        worker.removeEventListener('statechange', onStateChange);
+      };
+      const onStateChange = () => {
+        if (worker.state === 'activated') {
+          cleanup();
+          resolve();
+        } else if (worker.state === 'redundant') {
+          cleanup();
+          reject(new Error('WEB_PUSH_WORKER_REDUNDANT'));
+        }
+      };
+      worker.addEventListener('statechange', onStateChange);
+      onStateChange();
+    });
+  }
 
   let subscription = await registration.pushManager.getSubscription();
   if (!subscription) {
