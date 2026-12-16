@@ -16,12 +16,18 @@ function decodeApplicationServerKey(value: string): ArrayBuffer {
   return bytes.buffer as ArrayBuffer;
 }
 
-export function isIOSInstalledPwa(): boolean {
+export function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  const appleMobile = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+export function isIOSInstalledPwa(): boolean {
+  if (!isIOSDevice() || typeof window === 'undefined') return false;
   const standaloneMedia = window.matchMedia?.('(display-mode: standalone)').matches === true;
   const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
-  return appleMobile && (standaloneMedia || iosStandalone);
+  return standaloneMedia || iosStandalone;
 }
 
 function isInstalledPwa(): boolean {
