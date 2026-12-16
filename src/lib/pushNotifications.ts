@@ -21,6 +21,15 @@ function isSecurePushContext(): boolean {
   return window.isSecureContext || window.location.hostname === 'localhost';
 }
 
+function classifyWorkerRegistrationError(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : '';
+  if (name === 'SecurityError') return 'PUSH_WORKER_SECURITY_ERROR';
+  if (name === 'NotAllowedError') return 'PUSH_WORKER_NOT_ALLOWED';
+  if (name === 'InvalidStateError') return 'PUSH_WORKER_INVALID_STATE';
+  if (name === 'TypeError') return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
+  return 'PUSH_WORKER_REGISTER_FAILED';
+}
+
 async function waitForWorkerActivation(registration: ServiceWorkerRegistration): Promise<void> {
   if (registration.active?.state === 'activated') return;
   const worker = registration.installing || registration.waiting || registration.active;
@@ -83,7 +92,7 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
     await waitForWorkerActivation(registration);
   } catch (error) {
     if (error instanceof PushNotificationError) throw error;
-    throw new PushNotificationError('PUSH_WORKER_REGISTER_FAILED', error);
+    throw new PushNotificationError(classifyWorkerRegistrationError(error), error);
   }
 
   let token: string;
