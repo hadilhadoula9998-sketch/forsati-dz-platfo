@@ -18,7 +18,7 @@ import { TRANSLATIONS } from '../data/i18n';
 import { auth, signOut } from '../lib/firebase';
 import { markNotificationRead } from '../lib/marketplaceService';
 import { enableWebPush } from '../lib/pushNotifications';
-import { enableStandardWebPush, isIOSInstalledPwa } from '../lib/standardWebPush';
+import { enableStandardWebPush, isIOSDevice, isIOSInstalledPwa } from '../lib/standardWebPush';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAControls';
 
@@ -56,8 +56,8 @@ export const Navbar: React.FC = () => {
     setPushErrorCode('');
 
     try {
-      const result = isIOSInstalledPwa()
-        ? await enableStandardWebPush()
+      const result = isIOSDevice()
+        ? (isIOSInstalledPwa() ? await enableStandardWebPush() : 'unsupported')
         : await enableWebPush((payload) => {
         if (Notification.permission !== 'granted') return;
 
@@ -246,7 +246,13 @@ export const Navbar: React.FC = () => {
                       {pushStatus === 'denied'
                         ? (lang === 'ar' ? 'تم رفض الإذن' : 'Permission denied')
                         : pushStatus === 'unsupported'
-                          ? (lang === 'ar' ? 'غير مدعوم على هذا المتصفح' : 'Not supported in this browser')
+                          ? (lang === 'ar'
+                            ? (isIOSDevice()
+                              ? 'على iPhone: أضف فرصتي إلى الشاشة الرئيسية وافتحه من الأيقونة؛ تتطلب الإشعارات iOS 16.4 أو أحدث.'
+                              : 'غير مدعوم على هذا المتصفح')
+                            : (isIOSDevice()
+                              ? 'On iPhone, add Forsati to the Home Screen and open it there; push requires iOS 16.4 or later.'
+                              : 'Not supported in this browser'))
                           : (lang === 'ar'
                             ? ({
                                 WEB_PUSH_VAPID_KEY_NOT_CONFIGURED: 'مفتاح Web Push العام غير مضبوط في إعدادات البناء.',
