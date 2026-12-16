@@ -2524,7 +2524,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' https://apis.google.com https://*.google.com",
+        "script-src 'self' 'unsafe-inline' https://apis.google.com https://*.google.com https://www.gstatic.com",
+        "worker-src 'self'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob:",
