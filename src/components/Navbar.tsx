@@ -250,6 +250,10 @@ export const Navbar: React.FC = () => {
                           : (lang === 'ar'
                             ? ({
                                 WEB_PUSH_VAPID_KEY_NOT_CONFIGURED: 'مفتاح Web Push العام غير مضبوط في إعدادات البناء.',
+                                WEB_PUSH_WORKER_MISSING: 'لم يتم العثور على عامل إشعارات الويب.',
+                                WEB_PUSH_WORKER_ACTIVATION_TIMEOUT: 'تأخر تشغيل عامل إشعارات الويب؛ حدّث الصفحة وحاول مجدداً.',
+                                WEB_PUSH_WORKER_REDUNDANT: 'تعذر تشغيل عامل إشعارات الويب؛ أعد تحميل التطبيق.',
+                                WEB_PUSH_SUBSCRIPTION_INVALID: 'تعذر قراءة بيانات اشتراك الإشعارات من المتصفح.',
                                 INVALID_WEB_PUSH_SUBSCRIPTION: 'بيانات اشتراك الإشعارات غير صالحة.',
                                 WEB_PUSH_REQUEST_FAILED: 'تعذر حفظ اشتراك إشعارات iPhone.',
                                 VAPID_KEY_NOT_CONFIGURED: 'مفتاح إشعارات الويب غير مضبوط في إعدادات البناء.',
