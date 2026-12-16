@@ -459,7 +459,10 @@ it('uploads CV through the Storage emulator and handles IAM denial', async () =>
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(healthRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
-    expect(healthRes.headers.get('content-security-policy')).toContain("object-src 'none'");
+    const contentSecurityPolicy = healthRes.headers.get('content-security-policy') || '';
+    expect(contentSecurityPolicy).toContain("object-src 'none'");
+    expect(contentSecurityPolicy).toContain('https://www.gstatic.com');
+    expect(contentSecurityPolicy).toContain("worker-src 'self'");
 
     const badOriginRes = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: 'https://evil-attacker.example' },
