@@ -72,7 +72,18 @@ export const Navbar: React.FC = () => {
       const code = error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)
         ? error.message
         : 'PUSH_UNKNOWN_ERROR';
-      console.error('[FORSATI_PUSH]', code);
+      const cause = error instanceof Error ? error.cause : undefined;
+      console.error('[FORSATI_PUSH]', {
+        code,
+        errorName: error instanceof Error ? error.name : typeof error,
+        causeName: cause instanceof Error ? cause.name : undefined,
+        causeMessage: cause instanceof Error ? cause.message : undefined,
+        secureContext: window.isSecureContext,
+        serviceWorkerAvailable: 'serviceWorker' in navigator,
+        pushManagerAvailable: 'PushManager' in window,
+        standalone: window.matchMedia('(display-mode: standalone)').matches ||
+          (navigator as Navigator & { standalone?: boolean }).standalone === true,
+      });
       setPushErrorCode(code);
       setPushStatus('error');
     } finally {
@@ -239,6 +250,10 @@ export const Navbar: React.FC = () => {
                                 PUSH_REQUIRES_HTTPS: 'يلزم فتح الموقع عبر اتصال HTTPS آمن.',
                                 PUSH_FIREBASE_UNSUPPORTED: 'هذا المتصفح أو وضع التصفح لا يدعم Firebase Web Push.',
                                 PUSH_WORKER_REGISTER_FAILED: 'تعذر تسجيل خدمة الإشعارات؛ تحقق من ملف الخدمة واتصال الموقع.',
+                                PUSH_WORKER_SECURITY_ERROR: 'رفض المتصفح تسجيل الخدمة لأسباب أمنية أو بسبب نطاق الخدمة.',
+                                PUSH_WORKER_NOT_ALLOWED: 'المتصفح منع تسجيل خدمة الإشعارات؛ تحقق من إعدادات الموقع.',
+                                PUSH_WORKER_INVALID_STATE: 'حالة خدمة الإشعارات غير صالحة؛ أغلق الصفحة وأعد فتحها.',
+                                PUSH_WORKER_INVALID_URL_OR_SCOPE: 'عنوان أو نطاق ملف خدمة الإشعارات غير صالح.',
                                 PUSH_WORKER_ACTIVATION_TIMEOUT: 'تأخر تشغيل خدمة الإشعارات. حدّث الصفحة وأعد المحاولة.',
                                 PUSH_WORKER_MISSING: 'لم يتم العثور على خدمة الإشعارات.',
                                 PUSH_FCM_TOKEN_FAILED: 'تعذر إنشاء رمز الإشعارات من Firebase.',
