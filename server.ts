@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import webpush from 'web-push';
+import { isAllowedWebPushEndpoint, isValidWebPushKey } from './src/lib/webPushValidation.ts';
 import fs from 'node:fs';
 import net from 'node:net';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
@@ -2609,31 +2610,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const webPushSubscriptionDocumentUrl = (uid: string, subscriptionId: string) =>
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/webPushSubscriptions/${encodeURIComponent(uid)}/subscriptions/${encodeURIComponent(subscriptionId)}`;
 
-  const isAllowedWebPushEndpoint = (raw: string): boolean => {
-    try {
-      const endpoint = new URL(raw);
-      if (endpoint.protocol !== 'https:' || endpoint.port && endpoint.port !== '443' ||
-          endpoint.username || endpoint.password || endpoint.hash) return false;
-      const host = endpoint.hostname.toLowerCase();
-      if (net.isIP(host)) return false;
-      return host === 'web.push.apple.com' || host.endsWith('.push.apple.com') ||
-        host === 'fcm.googleapis.com' || host.endsWith('.push.services.mozilla.com') ||
-        host.endsWith('.notify.windows.com');
-    } catch {
-      return false;
-    }
-  };
 
-  const isValidWebPushKey = (value: unknown, expectedBytes: number): value is string => {
-    if (typeof value !== 'string' || value.length < 16 || value.length > 256 ||
-        !/^[A-Za-z0-9_-]+$/.test(value)) return false;
-    try {
-      const decoded = Buffer.from(value, 'base64url');
-      return decoded.length === expectedBytes;
-    } catch {
-      return false;
-    }
-  };
 
   const pushTokenDocumentUrl = (uid: string, tokenId: string) =>
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushTokens/${encodeURIComponent(uid)}/tokens/${encodeURIComponent(tokenId)}`;
