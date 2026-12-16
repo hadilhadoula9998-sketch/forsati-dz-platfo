@@ -2919,8 +2919,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
         // an abandoned lease can be reclaimed after expiry. FCM itself is not exactly-once.
         const dispatchUrl =
           `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/pushDispatches/${encodeURIComponent(notificationId)}`;
-        // 10 minutes exceeds the worst-case sequential send window (50 tokens × 8s each).
-        const leaseUntil = new Date(Date.now() + 600_000).toISOString();
+        // 20 minutes covers both FCM and Web Push batches (up to 100 endpoints).
+        const leaseUntil = new Date(Date.now() + 1_200_000).toISOString();
         const dispatchFields = {
           senderId: { stringValue: senderId },
           recipientId: { stringValue: recipientId },
