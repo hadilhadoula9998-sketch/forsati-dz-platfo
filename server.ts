@@ -3090,7 +3090,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
           const validVapidPublicKey = isValidWebPushKey(publicKey, 65);
           const validVapidPrivateKey = isValidWebPushKey(privateKey, 32);
           if (!validVapidPublicKey || publicKey !== clientPublicKey ||
-              !validVapidPrivateKey || !/^mailto:[^\\s@]+@[^\\s@]+$/.test(subject)) {
+              !validVapidPrivateKey || !/^mailto:[^\s@]+@[^\s@]+$/.test(subject)) {
             failed += webSubscriptionDocs.length;
           } else {
             try {
