@@ -39,3 +39,15 @@ export function isValidWebPushKey(value: unknown, expectedBytes: number): value 
     return false;
   }
 }
+
+
+export function isValidVapidSubject(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 512) return false;
+  if (/^mailto:[^\\s@]+@[^\\s@]+$/.test(value)) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
+  } catch {
+    return false;
+  }
+}
