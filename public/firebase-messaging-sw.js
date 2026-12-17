@@ -1,5 +1,4 @@
-/* Firebase Cloud Messaging worker. Kept in its own scope so Workbox's
- * root PWA service worker and offline cache remain untouched. */
+/* Firebase Cloud Messaging worker; isolated from the root Workbox PWA worker. */
 importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-messaging-compat.js');
 
@@ -15,11 +14,8 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  // When payload.notification is present, FCM's background handler displays it automatically;
-  // only call showNotification manually for data-only payloads to prevent duplicate alerts.
-  if (payload && payload.notification) {
-    return;
-  }
+  // FCM automatically displays notification payloads; manually display data-only messages.
+  if (payload && payload.notification) return;
 
   const data = (payload && payload.data) || {};
   const title = data.title || 'FORSATI DZ';
@@ -37,25 +33,17 @@ self.addEventListener('notificationclick', (event) => {
 
   const rawTarget = event.notification.data && event.notification.data.url;
   let safeTarget = self.location.origin + '/';
-
   if (typeof rawTarget === 'string') {
     try {
       const parsed = new URL(rawTarget, self.location.origin);
-
-      if (parsed.origin === self.location.origin) {
-        safeTarget = parsed.href;
-      }
+      if (parsed.origin === self.location.origin) safeTarget = parsed.href;
     } catch {
       safeTarget = self.location.origin + '/';
     }
   }
 
   event.waitUntil((async () => {
-    const windows = await clients.matchAll({
-      type: 'window',
-      includeUncontrolled: true,
-    });
-
+    const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
       try {
         if (new URL(client.url).origin === self.location.origin) {
@@ -68,7 +56,6 @@ self.addEventListener('notificationclick', (event) => {
         // Ignore malformed client URLs.
       }
     }
-
     return clients.openWindow(safeTarget);
   })());
 });
