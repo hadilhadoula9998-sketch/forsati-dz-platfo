@@ -17,7 +17,7 @@ import { useApp, type ActiveTab } from '../context/AppContext';
 import { TRANSLATIONS } from '../data/i18n';
 import { auth, signOut } from '../lib/firebase';
 import { markNotificationRead } from '../lib/marketplaceService';
-import { enableWebPush } from '../lib/pushNotifications';
+import { enableWebPush, showWebPushNotification } from '../lib/pushNotifications';
 import { enableStandardWebPush, isIOSDevice, isIOSInstalledPwa } from '../lib/standardWebPush';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAControls';
@@ -61,14 +61,8 @@ export const Navbar: React.FC = () => {
       const result = isIOSDevice()
         ? (isIOSInstalledPwa() ? await enableStandardWebPush() : 'unsupported')
         : await enableWebPush((payload) => {
-        if (Notification.permission !== 'granted') return;
-
-        const title = payload.notification?.title || 'FORSATI DZ';
-        const body = payload.notification?.body || '';
-
-        new Notification(title, {
-          body,
-          icon: '/pwa-192x192.png',
+        void showWebPushNotification(payload).catch((error) => {
+          console.error('[FORSATI_PUSH_FOREGROUND]', error);
         });
       });
 
