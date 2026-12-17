@@ -1,5 +1,4 @@
-/* Firebase Cloud Messaging worker (root fallback copy matching Firebase 13.5.0).
- * Primary registration uses /firebase-cloud-messaging-push-scope/ so Workbox's
+/* Firebase Cloud Messaging worker. Kept in its own scope so Workbox's
  * root PWA service worker and offline cache remain untouched. */
 importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-app-compat.js');
 importScripts('https://www.gstatic.com/firebasejs/13.5.0/firebase-messaging-compat.js');
@@ -66,7 +65,7 @@ self.addEventListener('notificationclick', (event) => {
           return client.focus();
         }
       } catch {
-        // Ignore malformed client URLs and continue scanning.
+        // Ignore malformed client URLs.
       }
     }
 
