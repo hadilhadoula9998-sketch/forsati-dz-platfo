@@ -783,8 +783,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 15. Server-side Account Deletion Jobs & Locks (strictly inaccessible to clients)
-    // Push dispatch leases are server-owned; Admin SDK / server OAuth only.
+    // 15. Server-side Push & Account Deletion Jobs & Locks (strictly inaccessible to clients)
+    // Push tokens & dispatch leases are server-owned; Admin SDK / server OAuth only.
+    match /pushTokens/{userId} {
+      allow read, write: if false;
+
+      match /tokens/{tokenId} {
+        allow read, write: if false;
+      }
+    }
+
     match /pushDispatches/{notificationId} {
       allow read, write: if false;
     }
