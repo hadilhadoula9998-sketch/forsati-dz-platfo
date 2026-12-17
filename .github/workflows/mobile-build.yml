@@ -41,7 +41,7 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - name: Install web dependencies
-        run: npm ci
+        run: npm install --include=dev --no-audit --no-fund
       - name: Install Capacitor toolchain
         run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7
       - name: Build web app
@@ -70,7 +70,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: Install web dependencies
-        run: npm ci
+        run: npm install --include=dev --no-audit --no-fund
       - name: Install Capacitor toolchain
         run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/app@7 @capacitor/splash-screen@7
       - name: Build web app
