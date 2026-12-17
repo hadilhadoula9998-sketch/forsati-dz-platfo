@@ -1,0 +1,88 @@
+name: FORSATI DZ Mobile Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/fcm-csp-worker-final
+    paths:
+      - "src/**"
+      - "public/**"
+      - "capacitor.config.json"
+      - "vite.config.ts"
+      - "package.json"
+      - ".github/workflows/mobile-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install web dependencies
+        run: npm ci
+      - name: Install Capacitor toolchain
+        run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7
+      - name: Build web app
+        run: npm run build
+      - name: Generate and sync Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forsati-dz-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios-simulator:
+    name: iOS simulator build (unsigned)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install web dependencies
+        run: npm ci
+      - name: Install Capacitor toolchain
+        run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/app@7 @capacitor/splash-screen@7
+      - name: Build web app
+        run: npm run build
+      - name: Generate and sync iOS project
+        run: |
+          npx cap add ios
+          npx cap sync ios
+      - name: Build iOS simulator app
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -sdk iphonesimulator -configuration Debug -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+          cd build/ios/Build/Products/Debug-iphonesimulator
+          zip -r "$GITHUB_WORKSPACE/forsati-dz-ios-simulator.zip" App.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forsati-dz-ios-simulator
+          path: forsati-dz-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
+
