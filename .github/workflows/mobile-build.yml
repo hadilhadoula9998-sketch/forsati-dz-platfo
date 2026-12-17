@@ -35,6 +35,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
       - name: Install web dependencies
         run: npm ci
       - name: Install Capacitor toolchain
@@ -85,4 +87,3 @@ jobs:
           path: forsati-dz-ios-simulator.zip
           if-no-files-found: error
           retention-days: 14
-
