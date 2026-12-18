@@ -1,8 +1,6 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  Bell,
   Briefcase,
-  Check,
   Code2,
   Home,
   LogOut,
@@ -16,7 +14,6 @@ import {
 import { useApp, type ActiveTab } from '../context/AppContext';
 import { TRANSLATIONS } from '../data/i18n';
 import { auth, signOut } from '../lib/firebase';
-import { markNotificationRead } from '../lib/marketplaceService';
 import { BrandLogo } from './BrandLogo';
 import { PWAInstallButton } from './PWAControls';
 
@@ -29,11 +26,8 @@ export const Navbar: React.FC = () => {
     user,
     isAdmin,
     publicUser,
-    notifications,
   } = useApp();
   const t = TRANSLATIONS[lang];
-  const [showNotifs, setShowNotifs] = useState(false);
-  const unreadNotifs = notifications.filter((n) => !n.read).length;
 
   const primaryLinks: { id: ActiveTab; label: string }[] = [
     { id: 'home', label: t.nav.home },
@@ -177,67 +171,6 @@ export const Navbar: React.FC = () => {
 
             <div className="flex items-center gap-3 shrink-0">
               <PWAInstallButton lang={lang} />
-              {user && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowNotifs((value) => !value)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-                    aria-label={lang === 'ar' ? 'الإشعارات' : 'Notifications'}
-                    aria-expanded={showNotifs}
-                  >
-                    <Bell className="w-3.5 h-3.5" />
-                    <span className="tabular-nums font-semibold">{unreadNotifs}</span>
-                  </button>
-                  {showNotifs && (
-                    <div className="absolute end-0 mt-2 w-80 max-w-[90vw] rounded-xl bg-white border border-slate-200 shadow-lg p-3 z-50 space-y-2">
-                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                        <span className="font-bold text-slate-900 text-xs">
-                          {lang === 'ar' ? 'الإشعارات' : 'Notifications'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowNotifs(false)}
-                          className="text-slate-500 hover:text-slate-900 text-xs"
-                        >
-                          {t.actions.cancel}
-                        </button>
-                      </div>
-                      {notifications.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-4 text-center">{t.empty.noNotifications}</p>
-                      ) : (
-                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                          {notifications.slice(0, 8).map((notification) => (
-                            <div
-                              key={notification.id}
-                              className={`py-2.5 text-xs space-y-1 ${notification.read ? 'opacity-65' : ''}`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <p className="font-semibold text-slate-900">
-                                  {lang === 'ar' ? notification.titleAr : notification.titleFr}
-                                </p>
-                                {!notification.read && (
-                                  <button
-                                    type="button"
-                                    onClick={() => markNotificationRead(notification.id)}
-                                    className="text-teal-700 hover:underline shrink-0 inline-flex items-center gap-0.5"
-                                    title={lang === 'ar' ? 'تحديد كمقروء' : 'Mark as read'}
-                                  >
-                                    <Check className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </div>
-                              <p className="text-slate-600">
-                                {lang === 'ar' ? notification.bodyAr : notification.bodyFr}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
               {user && (
                 <button
                   type="button"
