@@ -8,33 +8,33 @@ export const MobileReleaseView: React.FC = () => {
 
   const items = [
     {
-      ar: 'ملف Web App Manifest كامل (192x192، 512x512، أيقونة Maskable مع هامش أمان، وأيقونة iOS PNG 180x180)',
-      fr: 'Web App Manifest complet (192x192, 512x512, icône maskable sécurisée, icône iOS PNG 180x180)',
+      ar: 'إعداد Web App Manifest باسم FORSATI DZ وأيقونات 192 و512 بكسل وأيقونة Maskable.',
+      fr: 'Manifest web FORSATI DZ configuré avec icônes 192, 512 px et icône maskable.',
       done: true,
     },
     {
-      ar: 'عامل خدمة Service Worker للتخزين المؤقت والعمل عند انقطاع الشبكة',
-      fr: 'Service Worker actif pour le cache hors ligne et les polices',
+      ar: 'إعداد Service Worker عبر vite-plugin-pwa لتخزين ملفات الواجهة مؤقتاً.',
+      fr: 'Service Worker configuré via vite-plugin-pwa pour mettre en cache les ressources de l’interface.',
       done: true,
     },
     {
-      ar: 'شريط تنقل سفلي مخصص للهواتف بأهداف لمس لا تقل عن 44 بكسل ودعم RTL/LTR',
-      fr: 'Barre de navigation mobile dédiée (cibles >= 44px) et support RTL/LTR',
+      ar: 'زر التثبيت يظهر عندما يدعم المتصفح طلب التثبيت؛ وقد تختلف طريقة التثبيت بين المتصفحات.',
+      fr: 'Le bouton d’installation apparaît lorsque le navigateur prend en charge l’invite d’installation.',
       done: true,
     },
     {
-      ar: 'إدارة الجلسة الآمنة عبر Firebase Authentication SDK',
-      fr: 'Gestion sécurisée des sessions via Firebase Authentication SDK',
+      ar: 'على iPhone وiPad: افتح الموقع في Safari، ثم مشاركة، ثم «إضافة إلى الشاشة الرئيسية».',
+      fr: 'Sur iPhone et iPad : ouvrez le site dans Safari, touchez Partager, puis « Sur l’écran d’accueil ».',
       done: true,
     },
     {
-      ar: 'تغليف Capacitor لنظامي Android (APK/AAB) و iOS (Xcode IPA) وإعداد الإشعارات الفورية FCM/APNs',
-      fr: 'Packaging natif Capacitor Android/iOS et configuration push FCM/APNs avant soumission stores',
+      ar: 'يجب اختبار التصفح والعمل دون اتصال على الأجهزة الفعلية قبل إعلان الجاهزية النهائية.',
+      fr: 'Le fonctionnement hors ligne doit être testé sur des appareils réels avant validation finale.',
       done: false,
     },
     {
-      ar: 'النشر الفعلي في Google Play Console و App Store Connect (لم يتم الإرسال بعد)',
-      fr: 'Soumission effective sur Google Play Console et App Store Connect (non encore soumise)',
+      ar: 'تحسين الفهرسة في Google يتطلب التحقق من الملكية في Search Console ثم إرسال خريطة الموقع.',
+      fr: 'L’indexation Google nécessite la validation de propriété dans Search Console et l’envoi du sitemap.',
       done: false,
     },
   ];
@@ -46,12 +46,12 @@ export const MobileReleaseView: React.FC = () => {
           <Smartphone className="w-6 h-6 text-teal-600" />
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
-              {lang === 'ar' ? 'الجاهزية للهواتف وقائمة الإطلاق' : 'Préparation Mobile & Checklist Release'}
+              {lang === 'ar' ? 'نسخة الويب والتثبيت على الهاتف' : 'Version web et installation mobile'}
             </h1>
             <p className="text-xs text-slate-500">
               {lang === 'ar'
-                ? 'حالة تطبيق الويب التقدمي (PWA) وخطوات التغليف لنظامي Android و iOS'
-                : 'État PWA et étapes de déploiement natif Android / iOS'}
+                ? 'استخدم FORSATI DZ من المتصفح أو أضفه إلى الشاشة الرئيسية دون متاجر التطبيقات.'
+                : 'Utilisez FORSATI DZ dans le navigateur ou ajoutez-le à l’écran d’accueil, sans magasin d’applications.'}
             </p>
           </div>
         </div>
@@ -71,16 +71,15 @@ export const MobileReleaseView: React.FC = () => {
         ))}
       </div>
 
-      <div className="bg-slate-900 text-slate-100 rounded-2xl p-6 space-y-3">
-        <h2 className="text-sm font-bold">
-          {lang === 'ar' ? 'أوامر تهيئة Capacitor (المعرّف dz.forsati.app)' : 'Commandes Capacitor (ID dz.forsati.app)'}
+      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 space-y-2">
+        <h2 className="text-sm font-bold text-slate-900">
+          {lang === 'ar' ? 'ملاحظة حول التثبيت' : 'À propos de l’installation'}
         </h2>
-        <pre className="text-xs font-mono-tabular bg-slate-950 p-4 rounded-xl overflow-x-auto text-teal-300" dir="ltr">
-{`bun run build
-npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios @capacitor/app @capacitor/splash-screen @capacitor/push-notifications
-npx cap add android && npx cap add ios
-npx cap sync`}
-        </pre>
+        <p className="text-sm leading-6 text-slate-600">
+          {lang === 'ar'
+            ? 'التثبيت من المتصفح لا ينشئ تطبيقاً منشوراً في Google Play أو App Store. بعض خصائص PWA تختلف حسب نظام التشغيل والمتصفح.'
+            : 'L’installation depuis le navigateur ne publie pas une application sur Google Play ou l’App Store. Certaines fonctions PWA varient selon le système et le navigateur.'}
+        </p>
       </div>
     </div>
   );
