@@ -19,6 +19,7 @@ import type {
   ServiceDoc,
 } from '../types/marketplace';
 import type { Lang } from '../data/i18n';
+import { readPublicListingCache, savePublicListingCache } from '../lib/publicListingCache';
 
 export type ActiveTab =
   | 'home'
@@ -71,8 +72,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [publicUser, setPublicUser] = useState<PublicUserDoc | null>(null);
   const [privateInfo, setPrivateInfo] = useState<PrivateUserInfoDoc | null>(null);
   const [profile, setProfile] = useState<ProfessionalProfileDoc | null>(null);
-  const [jobs, setJobs] = useState<JobDoc[]>([]);
-  const [services, setServices] = useState<ServiceDoc[]>([]);
+  const [jobs, setJobs] = useState<JobDoc[]>(() => readPublicListingCache<JobDoc[]>('jobs') ?? []);
+  const [services, setServices] = useState<ServiceDoc[]>(() => readPublicListingCache<ServiceDoc[]>('services') ?? []);
   const [favorites, setFavorites] = useState<FavoriteDoc[]>([]);
   const [notifications, setNotifications] = useState<NotificationDoc[]>([]);
   const [loadingMarketplace, setLoadingMarketplace] = useState(true);
@@ -99,6 +100,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [j, s] = await Promise.all([listActiveJobs(), listActiveServices()]);
       setJobs(j);
       setServices(s);
+      savePublicListingCache('jobs', j);
+      savePublicListingCache('services', s);
     } finally {
       setLoadingMarketplace(false);
     }

@@ -2524,7 +2524,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' https://apis.google.com https://*.google.com",
+        "script-src 'self' 'unsafe-inline' https://apis.google.com https://*.google.com https://www.gstatic.com",
+        "worker-src 'self'",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob:",
@@ -4156,6 +4157,68 @@ expressApp.post(
     }
   );
 
+  const resolvePushWorkerFile = (reqPath: string): { filePath: string; allowedScope?: string } | null => {
+    const workerSpec: { relativePath: string; allowedScope?: string } | null =
+      reqPath === '/firebase-messaging-sw.js'
+        ? { relativePath: 'firebase-messaging-sw.js' }
+        : reqPath === '/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js'
+          ? {
+              relativePath: path.join('firebase-cloud-messaging-push-scope', 'firebase-messaging-sw.js'),
+              allowedScope: '/firebase-cloud-messaging-push-scope/',
+            }
+          : reqPath === '/web-push-scope/web-push-sw.js'
+            ? {
+                relativePath: path.join('web-push-scope', 'web-push-sw.js'),
+                allowedScope: '/web-push-scope/',
+              }
+            : null;
+    if (!workerSpec) return null;
+
+    const candidates = isProductionRuntime()
+      ? [
+          path.resolve(__dirname, 'dist', workerSpec.relativePath),
+          path.resolve(__dirname, 'public', workerSpec.relativePath),
+        ]
+      : [
+          path.resolve(__dirname, 'public', workerSpec.relativePath),
+          path.resolve(__dirname, 'dist', workerSpec.relativePath),
+        ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return { filePath: candidate, allowedScope: workerSpec.allowedScope };
+      }
+    }
+    return null;
+  };
+
+  expressApp.get(
+    [
+      '/firebase-messaging-sw.js',
+      '/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js',
+      '/web-push-scope/web-push-sw.js',
+    ],
+    (req: Request, res: Response) => {
+      const resolved = resolvePushWorkerFile(req.path);
+      if (!resolved) {
+        res.status(404).json({ error: 'SERVICE_WORKER_NOT_FOUND' });
+        return;
+      }
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      if (resolved.allowedScope) {
+        res.setHeader('Service-Worker-Allowed', resolved.allowedScope);
+      }
+      res.sendFile(resolved.filePath);
+    }
+  );
+
+  expressApp.get(
+    ['/firebase-cloud-messaging-push-scope/*', '/web-push-scope/*'],
+    (_req: Request, res: Response) => {
+      res.status(404).json({ error: 'PUSH_SCOPE_ASSET_NOT_FOUND' });
+    }
+  );
+
   expressApp.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (
       typeof err === 'object' &&
@@ -4172,28 +4235,87 @@ expressApp.post(
   return expressApp;
 }
 
+export function shouldBypassSpaFallback(reqPath: string): boolean {
+  if (
+    reqPath.startsWith('/api/') ||
+    reqPath.startsWith('/firebase-cloud-messaging-push-scope/') ||
+    reqPath.startsWith('/web-push-scope/')
+  ) {
+    return true;
+  }
+  if (/^\/(?:firebase-messaging-sw|sw|registerSW|workbox-[^/]+)\.js$/i.test(reqPath)) {
+    return true;
+  }
+  return /\.(?:js|mjs|cjs|css|map|json|webmanifest|png|jpg|jpeg|webp|svg|ico|woff2?|txt|xml)$/i.test(
+    reqPath
+  );
+}
+
+export function attachProductionStaticHandlers(targetApp: Express, distDir: string): void {
+  targetApp.use(
+    express.static(distDir, {
+      dotfiles: 'deny',
+      setHeaders: (res, filePath) => {
+        if (
+          filePath.endsWith(`${path.sep}firebase-messaging-sw.js`) ||
+          filePath.endsWith(`${path.sep}web-push-sw.js`) ||
+          filePath.endsWith(`${path.sep}sw.js`)
+        ) {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          if (filePath.includes(`${path.sep}firebase-cloud-messaging-push-scope${path.sep}`)) {
+            res.setHeader('Service-Worker-Allowed', '/firebase-cloud-messaging-push-scope/');
+          } else if (filePath.includes(`${path.sep}web-push-scope${path.sep}`)) {
+            res.setHeader('Service-Worker-Allowed', '/web-push-scope/');
+          }
+        }
+      },
+    })
+  );
+  targetApp.get('*', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      res.status(404).json({ error: 'API_ROUTE_NOT_FOUND' });
+      return;
+    }
+    if (shouldBypassSpaFallback(req.path)) {
+      res.status(404).json({ error: 'ASSET_NOT_FOUND' });
+      return;
+    }
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
 export const app = createApp();
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    // Prevent Vite SPA middleware from rewriting missing SW/static asset requests to index.html
+    app.use((req, _res, next) => {
+      if (req.method === 'GET' && shouldBypassSpaFallback(req.path)) {
+        req.headers.accept = req.path.endsWith('.webmanifest')
+          ? 'application/manifest+json'
+          : 'application/javascript';
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir, { dotfiles: 'deny' }));
-    app.get('*', (req, res) => {
-      if (req.path.startsWith('/api/')) {
-        res.status(404).json({ error: 'API_ROUTE_NOT_FOUND' });
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && shouldBypassSpaFallback(req.path)) {
+        res.status(404).json({ error: 'ASSET_NOT_FOUND' });
         return;
       }
-      res.sendFile(path.join(distDir, 'index.html'));
+      next();
     });
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    attachProductionStaticHandlers(app, distDir);
   }
 
   const port = Number(process.env.PORT) || 3000;

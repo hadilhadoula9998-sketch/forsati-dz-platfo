@@ -1,0 +1,120 @@
+name: FORSATI DZ Mobile Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - fix/fcm-csp-worker-final
+    paths:
+      - "src/**"
+      - "public/**"
+      - "capacitor.config.json"
+      - "vite.config.ts"
+      - "package.json"
+      - ".github/workflows/mobile-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android-debug:
+    name: Android debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install web dependencies
+        run: npm install --include=dev --no-audit --no-fund
+      - name: Install Capacitor toolchain
+        run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7
+      - name: Build web app
+        run: npm run build
+      - name: Generate and sync Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Configure Maven Central fallback and Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Add Maven Central mirror fallback
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for path in Path("android").rglob("*.gradle"):
+              text = path.read_text()
+              text = text.replace(
+                  "mavenCentral()",
+                  'maven { url "https://repo1.maven.org/maven2" }; mavenCentral()'
+              )
+              path.write_text(text)
+          PY
+      - name: Build debug APK with transient-repository retry
+        working-directory: android
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3"
+            if ./gradlew --no-daemon --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Dependency repository temporarily unavailable; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+          done
+          echo "Android build failed after 3 attempts."
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forsati-dz-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios-simulator:
+    name: iOS simulator build (unsigned)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install web dependencies
+        run: npm install --include=dev --no-audit --no-fund
+      - name: Install Capacitor toolchain
+        run: npm install --no-save --package-lock=false @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7 @capacitor/app@7 @capacitor/splash-screen@7
+      - name: Build web app
+        run: npm run build
+      - name: Generate and sync iOS project
+        run: |
+          npx cap add ios
+          npx cap sync ios
+      - name: Build iOS simulator app
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -sdk iphonesimulator -configuration Debug -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+          cd build/ios/Build/Products/Debug-iphonesimulator
+          zip -r "$GITHUB_WORKSPACE/forsati-dz-ios-simulator.zip" App.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forsati-dz-ios-simulator
+          path: forsati-dz-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 14

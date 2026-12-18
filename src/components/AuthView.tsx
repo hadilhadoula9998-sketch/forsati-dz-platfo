@@ -161,8 +161,15 @@ export const AuthView: React.FC = () => {
         }
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('operation-not-allowed')) {
+      if (code === 'auth/email-already-in-use') {
+        setErrorMsg(
+          lang === 'ar'
+            ? 'هذا البريد الإلكتروني لديه حساب بالفعل. اختر «تسجيل الدخول» بدلاً من «حساب جديد»، أو استخدم «نسيت كلمة المرور» إذا لم تتذكرها.'
+            : 'Cette adresse e-mail possède déjà un compte. Choisissez « Connexion » au lieu de « Inscription », ou utilisez « Mot de passe oublié ».'
+        );
+      } else if (msg.includes('operation-not-allowed')) {
         setErrorMsg(
           lang === 'ar'
             ? 'تسجيل الدخول بالبريد وكلمة المرور غير مفعّل في إعدادات Firebase Console حالياً. يرجى تفعيله من لوحة Firebase أو استخدام الدخول السريع عبر Google أدناه.'

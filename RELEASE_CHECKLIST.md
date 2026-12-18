@@ -42,13 +42,13 @@ For project `gen-lang-client-0135957083`:
 2. Verify the production web domain is listed under Authentication authorized domains.
 3. Confirm the named Firestore database `ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7` is the database used by the app and that the deployed rules match `firestore.rules`.
 4. Confirm Storage bucket `gen-lang-client-0135957083.firebasestorage.app` exists and deployed rules match `storage.rules`.
-5. Verify FCM / Web Push configuration separately. A public VAPID key alone does not authorize server-side FCM sending.
+5. Push notifications are intentionally disabled in this release. Do not configure or test FCM/Web Push as a release requirement; verify only in-app notifications for messages and requests.
 
 ### Render environment and server capabilities
 - Keep the Render service on the Free plan; no billing account or Cloud Run migration is required for this hosting path.
-- `VITE_FIREBASE_VAPID_KEY` is a public build-time key; it is not a server credential.
-- `FIREBASE_SERVICE_ACCOUNT_JSON` enables server-side Firestore operations such as durable push-token registration and account-retention/deletion tasks. Without it, those server capabilities are unavailable or fall back to limited in-memory behavior where implemented.
-- `FIREBASE_FCM_SERVICE_ACCOUNT_JSON` is the separate server-side FCM sender credential. Without it, push delivery is unavailable; in-app notifications remain stored independently.
+- Push-related VAPID configuration is not required while push notifications remain disabled.
+- `FIREBASE_SERVICE_ACCOUNT_JSON` enables server-side Firestore operations such as account-retention/deletion tasks. Without it, those server capabilities are unavailable or fall back to limited in-memory behavior where implemented.
+- `FIREBASE_FCM_SERVICE_ACCOUNT_JSON` is not required while push notifications are disabled; in-app notifications remain independent.
 - `GEMINI_API_KEY` is optional for enhanced AI matching; deterministic matching fallback remains available.
 - `APP_URL` and `ALLOWED_ORIGINS` are optional when the server can use Render's external URL and its configured origin behavior.
 - Never put service-account JSON, private keys, or API secrets in GitHub source files or browser-visible `VITE_*` variables. Do not paste credentials into chat.
@@ -58,7 +58,7 @@ For project `gen-lang-client-0135957083`:
 2. Confirm Render Auto-Deploy is enabled and the new deployment is healthy.
 3. Confirm the deployed commit SHA matches the merged `main` commit.
 4. Test `/api/health`, sign-in, account/profile loading, job and service workflows, CV operations, messaging, and in-app notifications with authorized test accounts.
-5. Test web push only after the server credentials and Firebase Web Push configuration are securely provisioned.
+5. Confirm push remains disabled; test in-app message/request notifications independently.
 6. Do not deploy Firebase rules to the live project until the live Firebase project settings and rule diffs have been independently checked.
 
 Production deployment and Firebase Console changes are separate release gates. Emulator success does not prove live project configuration or real-account end-to-end behavior.
@@ -73,7 +73,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    ```
 2. Install Capacitor dependencies & native plugins in your local/CI mobile build branch:
    ```bash
-   npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/splash-screen @capacitor/push-notifications
+   npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/splash-screen
    npx cap add android
    npx cap sync android
    ```
@@ -81,7 +81,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    - Add `google-services.json` from Firebase Console (registered for Android package `dz.forsati.app` with SHA-1/SHA-256 signing fingerprints) into `android/app/google-services.json`.
    - Generate adaptive launcher icons and splash screens (`#0D9488`) from `public/pwa-512x512.png` using `@capacitor/assets` (`npx capacitor-assets generate --android`).
    - Add Deep Link `intent-filter` for `dz.forsati.app://` and verified HTTPS App Links in `android/app/src/main/AndroidManifest.xml`.
-   - Ensure `uses-permission` is limited to `INTERNET` and `POST_NOTIFICATIONS` (API 33+); CV selection uses Android's built-in Storage Access Framework (`<input type="file">`) without broad `READ_EXTERNAL_STORAGE`.
+   - Keep Android permissions minimal: `INTERNET` only unless a separately reviewed feature genuinely requires another permission. Push notifications are intentionally disabled; do not add `POST_NOTIFICATIONS` or the Capacitor Push Notifications plugin. CV selection uses Android's built-in Storage Access Framework (`<input type="file">`) without broad `READ_EXTERNAL_STORAGE`.
 4. **Testing APK Build:**
    ```bash
    cd android && ./gradlew assembleDebug
@@ -103,7 +103,7 @@ Production deployment and Firebase Console changes are separate release gates. E
 1. Build web assets and add iOS Capacitor project:
    ```bash
    bun run build
-   npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/app @capacitor/splash-screen @capacitor/push-notifications
+   npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/app @capacitor/splash-screen
    npx cap add ios
    npx cap sync ios
    ```
@@ -111,7 +111,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    - Set **Bundle Identifier** to `dz.forsati.app`.
    - Place `GoogleService-Info.plist` (registered for `dz.forsati.app` in Firebase Console) into `ios/App/App/GoogleService-Info.plist`.
    - Add **App Icons** (`Assets.xcassets/AppIcon`) and **LaunchScreen.storyboard** (`#0D9488`) using `npx capacitor-assets generate --ios`.
-   - Enable **Push Notifications** and **Background Modes -> Remote notifications** capabilities, plus **Associated Domains** (`applinks:<your-production-domain>`) and URL Scheme `dz.forsati.app`.
+   - Do not enable **Push Notifications** or **Background Modes -> Remote notifications**: push is intentionally disabled. Configure URL Scheme `dz.forsati.app` only after validating the app's deep-link routes. Configure Associated Domains only after the production domain and its association files are verified.
    - Configure `Info.plist`: `LSSupportsOpeningDocumentsInPlace` (`YES`) for CV file picker/export, and `GIDClientID` / `CFBundleURLTypes` if native Google redirect is enabled.
 3. **Simulator / Ad-Hoc Test & App Store IPA Archive:**
    - Open `ios/App/App.xcworkspace` in Xcode -> select **Any iOS Device (arm64)** -> **Product -> Archive** -> distribute via **App Store Connect** (`.ipa`).
@@ -131,8 +131,7 @@ Production deployment and Firebase Console changes are separate release gates. E
 
 ## 6. Apple App Store Connect Checklist
 
-- [ ] Active Apple Developer Program membership (`dz.forsati.app` registered as App ID with Push Notifications & Associated Domains).
-- [ ] APNs Key (`.p8`) uploaded to Firebase Console -> **Project Settings -> Cloud Messaging**.
+- [ ] Apple Developer Program membership and App ID `dz.forsati.app` configured for the intended distribution method; push capability is not required for this release because push is disabled.
 - [ ] Signed `.ipa` uploaded via Xcode Organizer / Transporter; tested via **TestFlight** on iPhone (notch safe areas verified) and iPad.
 - [ ] Privacy Nutrition Labels completed (Contact Info, User Content/CVs, Identifiers — not used for cross-app tracking).
 - [ ] App Review notes include demo test credentials and explanation of 18+ self-declaration gate and no government-ID collection.
@@ -147,7 +146,7 @@ Production deployment and Firebase Console changes are separate release gates. E
 | **GitHub** | CI Emulator verification (`firebase-emulator-tests.yml`) | Repository access on `main` (uses zero Firebase secrets) |
 | **Firebase / Google Cloud** | Auth, Firestore (`ai-studio-bcb98932-fcc8-4c6a-b3c7-a6baf9318da7`), Storage, FCM | `firebase login` owner/admin auth, server service account `roles/datastore.user` + `cvs/` IAM, `GEMINI_API_KEY` (server-side only), Android `google-services.json`, iOS `GoogleService-Info.plist` |
 | **Google Play Console** | Android `.aab` distribution | Play Developer account, upload keystore `.jks` + passwords |
-| **Apple Developer / App Store Connect** | iOS `.ipa` signing & distribution | Apple Developer membership, Distribution Certificate, Provisioning Profile, APNs `.p8` key |
+| **Apple Developer / App Store Connect** | iOS `.ipa` signing & distribution | Apple Developer membership, Distribution Certificate, Provisioning Profile (APNs key not required while push is disabled) |
 | **Production Web Host** | Hosting `server.ts` + HTTPS domain + `/.well-known/` links | HTTPS domain for App Links / Universal Links, `assetlinks.json`, `apple-app-site-association` |
 
 ---
@@ -161,6 +160,6 @@ Production deployment and Firebase Console changes are separate release gates. E
 - [x] **Account Deletion & Reports Retention:** Server-verified Storage -> Firestore -> Auth deletion lifecycle plus SA-authenticated `reports` anonymization (`reporterId -> deleted_account`) and 180-day TTL purge on resolved/dismissed reports.
 - [x] **Suspended Account Lockout:** Suspended users cannot publish, apply, request services, message, or self-reactivate.
 - [x] **PWA Cache Isolation:** Service worker precaches only static shell assets and excludes `/api/*`, `/__*`, Firestore, Auth, and Storage objects.
-- [x] **Minimal Mobile Permissions:** Only `INTERNET` and optional `POST_NOTIFICATIONS` (Push) — no background location, contacts, microphone, or broad storage permissions.
+- [x] **Minimal Mobile Permissions:** Push is disabled and `POST_NOTIFICATIONS` is not requested; no background location, contacts, microphone, or broad storage permissions are required.
 
 *Status (2026-12-16): The `main` commit `e1973e258baab97d6362712b5ef60bd2d4b1a887` has a successful GitHub Actions run (run #60): TypeScript/rules lint, named-database checks, unit/HTTP tests, Auth/Firestore/Storage/Messaging Emulator tests, and the production Vite build all completed successfully. This verifies the CI pipeline only; it does not prove live Firebase Console settings, deployed Firestore/Storage rules, server credentials for FCM, or production end-to-end behavior. Render remains the documented hosting target. Android and iOS signed release binaries still require an external build/signing environment. Do not deploy Firebase rules or merge/release changes without the separate manual approvals above.*

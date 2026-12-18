@@ -68,6 +68,8 @@ export async function enableStandardWebPush(): Promise<StandardWebPushEnableResu
     : await Notification.requestPermission();
   if (permission !== 'granted') return 'denied';
 
+  if (navigator.onLine === false) throw new Error('PUSH_OFFLINE');
+
   const registration = await navigator.serviceWorker.register(WEB_PUSH_WORKER_PATH, {
     scope: WEB_PUSH_WORKER_SCOPE,
     updateViaCache: 'none',

@@ -1,9 +1,16 @@
-import { getMessaging, getToken, isSupported, onMessage, type MessagePayload } from 'firebase/messaging';
+import {
+  getMessaging,
+  getToken,
+  isSupported,
+  onMessage,
+  type MessagePayload,
+  type Unsubscribe,
+} from 'firebase/messaging';
 import { app } from './firebase';
 import { registerPushToken } from './pushTokenApi';
 
-const PUSH_WORKER_PATH = '/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js';
-const PUSH_WORKER_SCOPE = '/firebase-cloud-messaging-push-scope/';
+export const PUSH_WORKER_PATH = '/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js';
+export const PUSH_WORKER_SCOPE = '/firebase-cloud-messaging-push-scope/';
 
 export type PushEnableResult = 'enabled' | 'unsupported' | 'denied';
 
@@ -17,32 +24,68 @@ export class PushNotificationError extends Error {
   }
 }
 
+let activeForegroundUnsubscribe: Unsubscribe | null = null;
+
+export function resetPushListenerForTests(): void {
+  if (activeForegroundUnsubscribe) {
+    activeForegroundUnsubscribe();
+    activeForegroundUnsubscribe = null;
+  }
+}
+
 function isSecurePushContext(): boolean {
   return window.isSecureContext || window.location.hostname === 'localhost';
 }
 
-function classifyWorkerRegistrationError(error: unknown): string {
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+export function classifyWorkerRegistrationError(error: unknown): string {
   // Do not rely on instanceof: DOMException can come from another realm.
-  const details = error && typeof error === 'object'
-    ? error as { name?: unknown; message?: unknown }
-    : {};
+  const details =
+    error && typeof error === 'object'
+      ? (error as { name?: unknown; message?: unknown })
+      : {};
   const name = typeof details.name === 'string' ? details.name : '';
-  const message = typeof details.message === 'string' ? details.message.toLowerCase() : '';
+  const fullMessage = typeof details.message === 'string' ? details.message.toLowerCase() : '';
+  // Strip Chrome's boilerplate prefix ("Failed to register a ServiceWorker for scope (...) with script (...): ...")
+  // so the literal word "scope" in the prefix never masks script-evaluation, CSP, or fetch errors.
+  const reason = fullMessage.replace(
+    /^failed to register a serviceworker(?:\s+for\s+scope\s*\([^)]*\))?(?:\s+with\s+script\s*\([^)]*\))?:\s*/i,
+    ''
+  );
 
   if (name === 'SecurityError') return 'PUSH_WORKER_SECURITY_ERROR';
   if (name === 'NotAllowedError') return 'PUSH_WORKER_NOT_ALLOWED';
   if (name === 'InvalidStateError') return 'PUSH_WORKER_INVALID_STATE';
+
   if (name === 'TypeError') {
-    if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
-    if (/failed to fetch|networkerror|network request failed|load failed/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
-    if (/script url|scope|same.origin|origin mismatch|outside the allowed|not a valid url/.test(message)) {
+    if (/mime|content.type|404|not found|html/.test(reason)) {
+      return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
+    }
+    if (/script evaluation failed|evaluation failed|importscripts|content security policy|\bcsp\b/.test(reason)) {
+      return 'PUSH_WORKER_SCRIPT_EVALUATION_FAILED';
+    }
+    if (/failed to fetch|networkerror|network request failed|load failed/.test(reason)) {
+      return 'PUSH_WORKER_NETWORK_ERROR';
+    }
+    if (
+      /same.origin|origin mismatch|outside the allowed|not a valid url|path of the provided scope|trailing slash|\bscript url\b|\bscope\b/.test(
+        reason
+      )
+    ) {
       return 'PUSH_WORKER_INVALID_URL_OR_SCOPE';
     }
     return 'PUSH_WORKER_TYPE_ERROR';
   }
-  if (/mime|content.type|404|not found|html/.test(message)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
-  if (/scope|origin/.test(message)) return 'PUSH_WORKER_SECURITY_ERROR';
-  if (/fetch|network|load/.test(message)) return 'PUSH_WORKER_NETWORK_ERROR';
+
+  if (/mime|content.type|404|not found|html/.test(reason)) return 'PUSH_WORKER_SCRIPT_UNAVAILABLE';
+  if (/script evaluation failed|evaluation failed|importscripts|content security policy|\bcsp\b/.test(reason)) {
+    return 'PUSH_WORKER_SCRIPT_EVALUATION_FAILED';
+  }
+  if (/scope|origin/.test(reason)) return 'PUSH_WORKER_SECURITY_ERROR';
+  if (/fetch|network|load/.test(reason)) return 'PUSH_WORKER_NETWORK_ERROR';
   return 'PUSH_WORKER_REGISTER_FAILED';
 }
 
@@ -74,6 +117,58 @@ async function waitForWorkerActivation(registration: ServiceWorkerRegistration):
   });
 }
 
+export async function showWebPushNotification(payload: MessagePayload): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+
+  const title = payload.notification?.title || payload.data?.title || 'FORSATI DZ';
+  const body = payload.notification?.body || payload.data?.body || '';
+  const options: NotificationOptions = {
+    body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    data: payload.data || {},
+  };
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const registration =
+        (await navigator.serviceWorker.getRegistration(PUSH_WORKER_SCOPE)) ||
+        (await navigator.serviceWorker.getRegistration());
+      if (registration && typeof registration.showNotification === 'function') {
+        await registration.showNotification(title, options);
+        return;
+      }
+    } catch {
+      // Fallback to Notification constructor below on desktop browsers.
+    }
+  }
+
+  try {
+    new Notification(title, { body, icon: '/pwa-192x192.png' });
+  } catch {
+    // Android Chrome throws Illegal constructor on direct Notification() calls.
+  }
+}
+
+export async function attachForegroundPushListener(
+  onForegroundMessage: (payload: MessagePayload) => void
+): Promise<Unsubscribe | null> {
+  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+    return null;
+  }
+  const supported = await isSupported().catch(() => false);
+  if (!supported) return null;
+
+  const messaging = getMessaging(app);
+  if (activeForegroundUnsubscribe) {
+    activeForegroundUnsubscribe();
+    activeForegroundUnsubscribe = null;
+  }
+  activeForegroundUnsubscribe = onMessage(messaging, onForegroundMessage);
+  return activeForegroundUnsubscribe;
+}
+
 export async function enableWebPush(onForegroundMessage?: (payload: MessagePayload) => void): Promise<PushEnableResult> {
   if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
     return 'unsupported';
@@ -99,6 +194,10 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
     : await Notification.requestPermission();
   if (permission !== 'granted') return 'denied';
 
+  if (isBrowserOffline()) {
+    throw new PushNotificationError('PUSH_OFFLINE');
+  }
+
   let registration: ServiceWorkerRegistration;
   try {
     registration = await navigator.serviceWorker.register(PUSH_WORKER_PATH, {
@@ -108,6 +207,7 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
     await waitForWorkerActivation(registration);
   } catch (error) {
     if (error instanceof PushNotificationError) throw error;
+    if (isBrowserOffline()) throw new PushNotificationError('PUSH_OFFLINE', error);
     throw new PushNotificationError(classifyWorkerRegistrationError(error), error);
   }
 
@@ -118,6 +218,7 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
       serviceWorkerRegistration: registration,
     });
   } catch (error) {
+    if (isBrowserOffline()) throw new PushNotificationError('PUSH_OFFLINE', error);
     throw new PushNotificationError('PUSH_FCM_TOKEN_FAILED', error);
   }
   if (!token) throw new PushNotificationError('PUSH_TOKEN_UNAVAILABLE');
@@ -125,6 +226,7 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
   try {
     await registerPushToken(token, 'web');
   } catch (error) {
+    if (isBrowserOffline()) throw new PushNotificationError('PUSH_OFFLINE', error);
     throw new PushNotificationError(
       error instanceof Error && /^[A-Z0-9_]+$/.test(error.message)
         ? error.message
@@ -133,6 +235,12 @@ export async function enableWebPush(onForegroundMessage?: (payload: MessagePaylo
     );
   }
 
-  if (onForegroundMessage) onMessage(getMessaging(app), onForegroundMessage);
+  if (onForegroundMessage) {
+    if (activeForegroundUnsubscribe) {
+      activeForegroundUnsubscribe();
+      activeForegroundUnsubscribe = null;
+    }
+    activeForegroundUnsubscribe = onMessage(getMessaging(app), onForegroundMessage);
+  }
   return 'enabled';
 }

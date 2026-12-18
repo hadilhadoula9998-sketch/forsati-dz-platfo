@@ -84,8 +84,8 @@ export const OfflineIndicator: React.FC<{ lang: Lang }> = ({ lang }) => {
       <WifiOff className="w-4 h-4 shrink-0" />
       <span>
         {lang === 'ar'
-          ? 'وضع عدم الاتصال — يتم استخدام البيانات المخزنة مؤقتاً'
-          : 'Mode hors ligne — données en cache utilisées'}
+          ? 'أنت غير متصل بالإنترنت — قد تبقى بعض ملفات الواجهة متاحة، لكن البيانات والميزات التي تحتاج إلى اتصال قد لا تعمل.'
+          : 'Hors ligne — certaines ressources de l’interface peuvent rester disponibles, mais les données et fonctions nécessitant Internet peuvent ne pas fonctionner.'}
       </span>
     </div>
   );

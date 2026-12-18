@@ -49,7 +49,22 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
+          globIgnores: [
+            '**/sw.js',
+            '**/workbox-*.js',
+            '**/firebase-messaging-sw.js',
+            'firebase-cloud-messaging-push-scope/**',
+            'web-push-scope/**',
+          ],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/__\//,
+            /^\/firebase-cloud-messaging-push-scope\//,
+            /^\/web-push-scope\//,
+            /^\/firebase-messaging-sw\.js$/,
+            /^\/sw\.js$/,
+            /^\/workbox-.*\.js$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

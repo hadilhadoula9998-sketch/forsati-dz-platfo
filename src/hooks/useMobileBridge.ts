@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import type { ActiveTab } from '../context/AppContext';
-import { registerPushToken } from '../lib/pushTokenApi';
 
 interface CapacitorPluginHandle {
   remove: () => Promise<void> | void;
@@ -17,12 +16,7 @@ interface CapacitorGlobal {
       ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
       exitApp?: () => Promise<void>;
     };
-    PushNotifications?: {
-      checkPermissions: () => Promise<{ receive: string }>;
-      requestPermissions: () => Promise<{ receive: string }>;
-      register: () => Promise<void>;
-      addListener: (event: 'registration', cb: (token: { value: string }) => void) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
-    };
+
   };
 }
 
@@ -77,26 +71,6 @@ export function isStandalonePWA(): boolean {
     window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true
   );
-}
-
-export async function registerNativePushIfAvailable(): Promise<'granted' | 'denied' | 'unsupported'> {
-  const push = window.Capacitor?.Plugins?.PushNotifications;
-  if (!push || !isNativeMobileRuntime()) return 'unsupported';
-  const perm = await push.checkPermissions();
-  const status = perm.receive === 'granted' ? perm : await push.requestPermissions();
-  if (status.receive !== 'granted') return 'denied';
-  const registrationListener = await push.addListener('registration', ({ value }) => {
-    if (typeof value === 'string' && value.length > 0) {
-      void registerPushToken(value, window.Capacitor?.getPlatform?.() === 'ios' ? 'ios' : 'android').catch(() => {});
-    }
-  });
-  try {
-    await push.register();
-  } catch (error) {
-    await registrationListener.remove();
-    throw error;
-  }
-  return 'granted';
 }
 
 export function useMobileBridge(

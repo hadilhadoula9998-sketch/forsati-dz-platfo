@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import express from 'express';
 import {
+  attachProductionStaticHandlers,
   cleanupUserCvStorageObjects,
   createApp,
   FirestoreServerAccountDeletionStore,
@@ -16,6 +19,7 @@ import {
   resolveTrustedProxyHops,
   retryPendingReportsRetention,
   runReportsRetentionJob,
+  shouldBypassSpaFallback,
   verifyFirestoreEligibility,
   verifyUserFirestoreCleanup,
 } from '../../server';
@@ -3144,6 +3148,70 @@ it('uploads CV through the Storage emulator and handles IAM denial', async () =>
         iss: 'render-test-sa@gen-lang-client-0135957083.iam.gserviceaccount.com',
       },
     ]);
+  });
+
+  it('serves FCM and Web Push Service Workers as JavaScript with CSP gstatic support and guards SPA fallback', async () => {
+    for (const [swPath, expectedScope] of [
+      ['/firebase-messaging-sw.js', null],
+      ['/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js', '/firebase-cloud-messaging-push-scope/'],
+      ['/web-push-scope/web-push-sw.js', '/web-push-scope/'],
+    ] as const) {
+      const res = await fetch(`${baseUrl}${swPath}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('application/javascript');
+      expect(res.headers.get('cache-control')).toContain('no-cache');
+      if (expectedScope) {
+        expect(res.headers.get('service-worker-allowed')).toBe(expectedScope);
+      }
+      const csp = res.headers.get('content-security-policy') || '';
+      expect(csp).toContain('https://www.gstatic.com');
+      expect(csp).toContain("worker-src 'self'");
+      const body = await res.text();
+      expect(body).not.toContain('<!doctype html>');
+    }
+
+    const missingScopeRes = await fetch(`${baseUrl}/firebase-cloud-messaging-push-scope/missing.js`);
+    expect(missingScopeRes.status).toBe(404);
+    expect(missingScopeRes.headers.get('content-type')).toContain('application/json');
+
+    expect(shouldBypassSpaFallback('/firebase-messaging-sw.js')).toBe(true);
+    expect(shouldBypassSpaFallback('/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js')).toBe(true);
+    expect(shouldBypassSpaFallback('/web-push-scope/web-push-sw.js')).toBe(true);
+    expect(shouldBypassSpaFallback('/sw.js')).toBe(true);
+    expect(shouldBypassSpaFallback('/workbox-abc123.js')).toBe(true);
+    expect(shouldBypassSpaFallback('/jobs')).toBe(false);
+
+    const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'forsati-prod-sw-'));
+    fs.mkdirSync(path.join(tempDist, 'firebase-cloud-messaging-push-scope'), { recursive: true });
+    fs.mkdirSync(path.join(tempDist, 'web-push-scope'), { recursive: true });
+    fs.writeFileSync(path.join(tempDist, 'index.html'), '<!doctype html><html><body>SPA</body></html>');
+    fs.writeFileSync(path.join(tempDist, 'firebase-cloud-messaging-push-scope', 'firebase-messaging-sw.js'), '// fcm');
+    fs.writeFileSync(path.join(tempDist, 'web-push-scope', 'web-push-sw.js'), '// webpush');
+
+    const prodApp = express();
+    attachProductionStaticHandlers(prodApp, tempDist);
+    const prodServer = await new Promise<http.Server>((resolve) => {
+      const s = prodApp.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (prodServer.address() as { port: number }).port;
+      const prodFcm = await fetch(`http://127.0.0.1:${port}/firebase-cloud-messaging-push-scope/firebase-messaging-sw.js`);
+      expect(prodFcm.status).toBe(200);
+      expect(prodFcm.headers.get('content-type')).toContain('application/javascript');
+      expect(prodFcm.headers.get('service-worker-allowed')).toBe('/firebase-cloud-messaging-push-scope/');
+
+      const prodMissing = await fetch(`http://127.0.0.1:${port}/workbox-missing.js`);
+      expect(prodMissing.status).toBe(404);
+      expect(prodMissing.headers.get('content-type')).toContain('application/json');
+
+      const prodSpa = await fetch(`http://127.0.0.1:${port}/jobs`);
+      expect(prodSpa.status).toBe(200);
+      expect(prodSpa.headers.get('content-type')).toContain('text/html');
+    } finally {
+      await new Promise<void>((resolve, reject) => prodServer.close((err) => (err ? reject(err) : resolve())));
+      fs.rmSync(tempDist, { recursive: true, force: true });
+    }
   });
 });
 
