@@ -50,9 +50,37 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
-      - name: Build debug APK
+      - name: Configure Maven Central fallback and Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Add Maven Central mirror fallback
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for path in Path("android").rglob("*.gradle"):
+              text = path.read_text()
+              text = text.replace(
+                  "mavenCentral()",
+                  'maven { url "https://repo1.maven.org/maven2" }; mavenCentral()'
+              )
+              path.write_text(text)
+          PY
+      - name: Build debug APK with transient-repository retry
         working-directory: android
-        run: ./gradlew assembleDebug
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3"
+            if ./gradlew --no-daemon --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 30))
+              echo "Dependency repository temporarily unavailable; retrying in ${delay}s"
+              sleep "$delay"
+            fi
+          done
+          echo "Android build failed after 3 attempts."
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: forsati-dz-android-debug-apk
