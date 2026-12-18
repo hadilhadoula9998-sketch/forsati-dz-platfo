@@ -10,29 +10,37 @@ type CacheEnvelope<T> = {
   data: T;
 };
 
-function encode(value: unknown): string {
-  return JSON.stringify(value, (_key, item) => {
-    if (item instanceof Timestamp) {
-      return { __forsatiTimestamp: [item.seconds, item.nanoseconds] };
-    }
-    return item;
-  });
+function prepareForStorage(value: unknown): unknown {
+  if (value instanceof Timestamp) {
+    return { __forsatiTimestamp: [value.seconds, value.nanoseconds] };
+  }
+  if (Array.isArray(value)) return value.map(prepareForStorage);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, prepareForStorage(item)])
+    );
+  }
+  return value;
 }
 
-function decode<T>(raw: string): T {
-  return JSON.parse(raw, (_key, item) => {
+function restoreFromStorage(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(restoreFromStorage);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const stamp = record.__forsatiTimestamp;
     if (
-      item &&
-      typeof item === 'object' &&
-      Array.isArray(item.__forsatiTimestamp) &&
-      item.__forsatiTimestamp.length === 2 &&
-      Number.isInteger(item.__forsatiTimestamp[0]) &&
-      Number.isInteger(item.__forsatiTimestamp[1])
+      Array.isArray(stamp) &&
+      stamp.length === 2 &&
+      Number.isInteger(stamp[0]) &&
+      Number.isInteger(stamp[1])
     ) {
-      return new Timestamp(item.__forsatiTimestamp[0], item.__forsatiTimestamp[1]);
+      return new Timestamp(stamp[0] as number, stamp[1] as number);
     }
-    return item;
-  }) as T;
+    return Object.fromEntries(
+      Object.entries(record).map(([key, item]) => [key, restoreFromStorage(item)])
+    );
+  }
+  return value;
 }
 
 /**
@@ -42,12 +50,12 @@ function decode<T>(raw: string): T {
 export function savePublicListingCache<T>(key: 'jobs' | 'services', data: T): void {
   if (typeof window === 'undefined') return;
   try {
-    const envelope: CacheEnvelope<T> = {
+    const envelope: CacheEnvelope<unknown> = {
       version: CACHE_VERSION,
       savedAt: Date.now(),
-      data,
+      data: prepareForStorage(data),
     };
-    window.localStorage.setItem(CACHE_PREFIX + key, encode(envelope));
+    window.localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(envelope));
   } catch {
     // Storage may be disabled, full, or unavailable in private browsing.
   }
@@ -61,7 +69,7 @@ export function readPublicListingCache<T>(
   try {
     const raw = window.localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return null;
-    const envelope = decode<CacheEnvelope<T>>(raw);
+    const envelope = JSON.parse(raw) as CacheEnvelope<unknown>;
     if (
       envelope.version !== CACHE_VERSION ||
       !Number.isFinite(envelope.savedAt) ||
@@ -71,7 +79,7 @@ export function readPublicListingCache<T>(
       window.localStorage.removeItem(CACHE_PREFIX + key);
       return null;
     }
-    return envelope.data;
+    return restoreFromStorage(envelope.data) as T;
   } catch {
     try {
       window.localStorage.removeItem(CACHE_PREFIX + key);
