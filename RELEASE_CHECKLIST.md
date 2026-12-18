@@ -73,7 +73,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    ```
 2. Install Capacitor dependencies & native plugins in your local/CI mobile build branch:
    ```bash
-   npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/splash-screen @capacitor/push-notifications
+   npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app @capacitor/splash-screen
    npx cap add android
    npx cap sync android
    ```
@@ -81,7 +81,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    - Add `google-services.json` from Firebase Console (registered for Android package `dz.forsati.app` with SHA-1/SHA-256 signing fingerprints) into `android/app/google-services.json`.
    - Generate adaptive launcher icons and splash screens (`#0D9488`) from `public/pwa-512x512.png` using `@capacitor/assets` (`npx capacitor-assets generate --android`).
    - Add Deep Link `intent-filter` for `dz.forsati.app://` and verified HTTPS App Links in `android/app/src/main/AndroidManifest.xml`.
-   - Ensure `uses-permission` is limited to `INTERNET` and `POST_NOTIFICATIONS` (API 33+); CV selection uses Android's built-in Storage Access Framework (`<input type="file">`) without broad `READ_EXTERNAL_STORAGE`.
+   - Keep Android permissions minimal: `INTERNET` only unless a separately reviewed feature genuinely requires another permission. Push notifications are intentionally disabled; do not add `POST_NOTIFICATIONS` or the Capacitor Push Notifications plugin. CV selection uses Android's built-in Storage Access Framework (`<input type="file">`) without broad `READ_EXTERNAL_STORAGE`.
 4. **Testing APK Build:**
    ```bash
    cd android && ./gradlew assembleDebug
@@ -103,7 +103,7 @@ Production deployment and Firebase Console changes are separate release gates. E
 1. Build web assets and add iOS Capacitor project:
    ```bash
    bun run build
-   npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/app @capacitor/splash-screen @capacitor/push-notifications
+   npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/app @capacitor/splash-screen
    npx cap add ios
    npx cap sync ios
    ```
@@ -111,7 +111,7 @@ Production deployment and Firebase Console changes are separate release gates. E
    - Set **Bundle Identifier** to `dz.forsati.app`.
    - Place `GoogleService-Info.plist` (registered for `dz.forsati.app` in Firebase Console) into `ios/App/App/GoogleService-Info.plist`.
    - Add **App Icons** (`Assets.xcassets/AppIcon`) and **LaunchScreen.storyboard** (`#0D9488`) using `npx capacitor-assets generate --ios`.
-   - Enable **Push Notifications** and **Background Modes -> Remote notifications** capabilities, plus **Associated Domains** (`applinks:<your-production-domain>`) and URL Scheme `dz.forsati.app`.
+   - Do not enable **Push Notifications** or **Background Modes -> Remote notifications**: push is intentionally disabled. Configure URL Scheme `dz.forsati.app` only after validating the app's deep-link routes. Configure Associated Domains only after the production domain and its association files are verified.
    - Configure `Info.plist`: `LSSupportsOpeningDocumentsInPlace` (`YES`) for CV file picker/export, and `GIDClientID` / `CFBundleURLTypes` if native Google redirect is enabled.
 3. **Simulator / Ad-Hoc Test & App Store IPA Archive:**
    - Open `ios/App/App.xcworkspace` in Xcode -> select **Any iOS Device (arm64)** -> **Product -> Archive** -> distribute via **App Store Connect** (`.ipa`).
@@ -131,8 +131,7 @@ Production deployment and Firebase Console changes are separate release gates. E
 
 ## 6. Apple App Store Connect Checklist
 
-- [ ] Active Apple Developer Program membership (`dz.forsati.app` registered as App ID with Push Notifications & Associated Domains).
-- [ ] APNs Key (`.p8`) uploaded to Firebase Console -> **Project Settings -> Cloud Messaging**.
+- [ ] Apple Developer Program membership and App ID `dz.forsati.app` configured for the intended distribution method; push capability is not required for this release because push is disabled.
 - [ ] Signed `.ipa` uploaded via Xcode Organizer / Transporter; tested via **TestFlight** on iPhone (notch safe areas verified) and iPad.
 - [ ] Privacy Nutrition Labels completed (Contact Info, User Content/CVs, Identifiers — not used for cross-app tracking).
 - [ ] App Review notes include demo test credentials and explanation of 18+ self-declaration gate and no government-ID collection.
